@@ -19,6 +19,7 @@ import { renderProspectPreview, renderUnsubscribePage } from './prospect-preview
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
 import { CLIENT_REVISION_ROUNDS, renderReviewPage, reviewAssetFiles } from './review.js';
 import { ProjectStore } from './store.js';
+import { createCheckout, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
 import { clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
@@ -48,6 +49,26 @@ export async function createApp() {
   app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: false }));
   app.use(cors({ origin: (origin, callback) => callback(null, !origin || config.allowedOrigins.includes(origin)) }));
+  // Stripe signs the raw body, so the webhook is parsed before the JSON middleware.
+  app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), asyncHandler(async (request, response) => {
+    let event;
+    try {
+      event = verifyStripeEvent(request.body as Buffer, request.header('stripe-signature'));
+    } catch (error) {
+      return response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid webhook' });
+    }
+    const projectId = projectIdOf(event);
+    const project = projectId ? await store.get(projectId) : undefined;
+    if (!project) return response.json({ received: true });
+    const update = paymentUpdate(event, project);
+    if (!update) return response.json({ received: true });
+    const updated = await store.update(project.id, update.patch, { type: 'note', message: update.message });
+    if (updated.prospectId && update.patch.membershipStartedAt) {
+      await prospectStore.update(updated.prospectId, { status: 'won', conversionValue: 1500 }, { type: 'conversion', message: 'Started the $1,500/month membership' }).catch(() => undefined);
+    }
+    alertOperator(`${update.message} · ${project.intake.companyName}`, [update.message, `Dashboard: ${config.publicUrl}/`], `afterword-stripe-${event.id}`);
+    response.json({ received: true });
+  }));
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: false, limit: '64kb' }));
   app.use(express.static(path.resolve(process.cwd(), 'public')));
@@ -95,6 +116,20 @@ export async function createApp() {
     response.setHeader('Cache-Control', 'private, max-age=300');
     response.setHeader('X-Robots-Tag', 'noindex');
     response.sendFile(file);
+  }));
+  // Sends the client to Stripe Checkout for the pilot or the membership. Safe to link from an email.
+  app.get('/pay/:token', intakeLimiter, asyncHandler(async (request, response) => {
+    const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
+    if (!project) return response.status(404).send('Not found');
+    const plan: Plan = request.query.plan === 'membership' ? 'membership' : 'pilot';
+    if (plan === 'pilot' && project.paidAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
+    if (plan === 'membership' && project.membershipStartedAt && !project.membershipEndedAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
+    try {
+      response.redirect(303, await createCheckout(project, plan));
+    } catch (error) {
+      console.error(error);
+      response.status(503).send(successPage('Payment is not available right now', 'Please reply to our email and we will send you a payment link.'));
+    }
   }));
   app.post('/api/review/:token', intakeLimiter, asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);

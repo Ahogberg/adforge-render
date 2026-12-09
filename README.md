@@ -59,6 +59,10 @@ For live projects, set `OPENAI_API_KEY`. The content and transcription model nam
 4. Approval locks the delivery. Each revision request (one consolidated note per round) re-enters the same controlled pipeline. Revision rounds are unlimited by default, matching the membership offer; set `ADFORGE_CLIENT_REVISION_ROUNDS` to cap them. Decisions outside `client-review` are refused. Approvals and revisions notify `ADFORGE_INTAKE_NOTIFY_TO`.
 5. Operators download the finished ZIP from the dashboard or authenticated API.
 
+## Payments
+
+With the `STRIPE_*` variables set, the review page offers the $500 pilot through Stripe Checkout until the campaign is paid, and the $1,500/month membership once an approved campaign is paid. `GET /pay/:reviewToken?plan=pilot` (or `plan=membership`) sends a client straight to Checkout, so the link can go in an email. The signed webhook at `POST /api/stripe/webhook` unlocks downloads, records the customer and subscription, marks the linked prospect as won when a membership starts, and notes cancellations. Payments are never inferred from the redirect alone. Without Stripe configured, the operator still marks payment by hand (`POST /api/projects/:id/mark-paid`).
+
 Authenticated operator routes require `x-adforge-key: <ADFORGE_OPERATOR_KEY>`.
 
 ## Brand memory

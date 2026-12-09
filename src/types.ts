@@ -232,6 +232,12 @@ export interface Project {
   approvedAt?: string;
   /** Set by the operator when payment for this campaign has been received; unlocks downloads on the review page. */
   paidAt?: string;
+  /** What the client paid through Stripe Checkout; absent when the operator marked the payment by hand. */
+  paidPlan?: 'pilot' | 'membership';
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+  membershipStartedAt?: string;
+  membershipEndedAt?: string;
   error?: string;
   mode: 'live' | 'demo';
 }
