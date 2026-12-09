@@ -1,7 +1,7 @@
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright';
-import { displayQuote, escapeHtml, type DesignSystem } from './design.js';
+import { displayQuote, escapeHtml, unitRatio, type DesignSystem } from './design.js';
 import { encodeJpegFrames, ffmpegAvailable } from './media.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import { effectiveLayout, type CampaignBundle, type Project, type VideoArtifact } from './types.js';
@@ -138,11 +138,10 @@ function scriptJson(value: unknown): string {
 }
 
 function statBody(spec: Extract<MotionSpec, { kind: 'stat' }>, words: (text: string) => string): string {
-  const ratio = spec.value.match(/^\s*(\d+)\s+(?:of|out of|in)\s+(?:(?:the|those|these|our|all)\s+)?(\d+)\b/i);
-  const unitized = ratio && Number(ratio[2]) <= 60 && Number(ratio[1]) <= Number(ratio[2]);
-  const viz = unitized
-    ? `<div class="abs grid" id="grid" data-of="${ratio[1]}" data-total="${ratio[2]}"></div>
-       <div class="stats" id="stats"><div class="stat"><div class="n" id="counter">0</div><div class="of">of ${ratio[2]}</div><div class="t">${escapeHtml(spec.label)}</div></div></div>`
+  const ratio = unitRatio(spec.value);
+  const viz = ratio
+    ? `<div class="abs grid" id="grid" data-of="${ratio.of}" data-total="${ratio.total}"></div>
+       <div class="stats" id="stats"><div class="stat"><div class="n" id="counter">0</div><div class="of">of ${ratio.total}</div><div class="t">${escapeHtml(spec.label)}</div></div></div>`
     : `<div class="abs big" id="stats"><div class="n display fit" id="counter" data-max="250" data-min="120">${escapeHtml(spec.value)}</div><p class="t fit" data-max="44" data-min="30">${escapeHtml(spec.label)}</p></div>`;
   return `<div class="abs setup display fit" id="setup" data-max="80" data-min="52">${words(spec.setup)}</div>
     ${viz}

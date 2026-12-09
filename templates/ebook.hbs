@@ -76,6 +76,16 @@
     .stat .what { font-family: var(--font-display); font-size: 15pt; line-height: 1.25; letter-spacing: var(--display-tracking); }
     .stat .context { margin-top: 3mm; color: var(--muted); font-size: 9.4pt; line-height: 1.45; }
     .stat .source-chip { margin-top: 5mm; }
+    .stat .units { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, 6.4mm); gap: 2.4mm; padding-top: 6mm; border-top: .25mm solid color-mix(in srgb, var(--accent) 30%, transparent); }
+    .stat .units i { width: 6.4mm; height: 6.4mm; border-radius: 50%; border: .35mm solid color-mix(in srgb, var(--accent) 55%, transparent); }
+    .stat .units i.on { background: var(--accent); border-color: var(--accent); }
+
+    /* Essay pages: an opening lede, then the pull quote set large in the space the argument leaves. */
+    .layout-essay:not(.continued) .flow > p:first-child { font-family: var(--font-display); font-weight: var(--display-weight); letter-spacing: var(--display-tracking); font-size: 15pt; line-height: 1.42; max-width: 150mm; margin-bottom: 7mm; }
+    .layout-essay .flow > p { font-size: 10.8pt; line-height: 1.66; max-width: 136mm; }
+    .layout-essay blockquote.pull { margin: auto 0; padding: 10mm 0; border-top: .3mm solid var(--accent); border-bottom: .25mm solid var(--rule); grid-template-columns: 16mm 1fr; }
+    .layout-essay blockquote.pull .mark { font-size: 64pt; }
+    .layout-essay blockquote.pull p { font-size: 25pt; line-height: 1.24; max-width: 158mm; }
 
     /* Framework */
     .feature > .label { color: var(--accent-text); margin-bottom: 4.5mm; }
@@ -164,6 +174,7 @@
         <div class="stat">
           <div class="value" style="font-size: {{stat.size}}pt">{{stat.value}}</div>
           <div><p class="what">{{stat.label}}</p><p class="context">{{stat.context}}</p><span class="source-chip"><i></i>Said at {{stat.sourceTimestamp}}</span></div>
+          {{#if stat.units}}<div class="units" role="img" aria-label="{{stat.value}}">{{#each stat.units}}<i{{#if on}} class="on"{{/if}}></i>{{/each}}</div>{{/if}}
         </div>
       </div>
       {{/if}}

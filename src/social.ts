@@ -1,8 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser, Page } from 'playwright';
-import { displayDomain, escapeHtml, waveformSvg, type DesignSystem } from './design.js';
-import type { Carousel, Project, ProjectArtifacts } from './types.js';
+import { displayDomain, escapeHtml, isVerbatim, unitRatio, waveformSvg, type DesignSystem } from './design.js';
+import type { CampaignSection, Carousel, Project, ProjectArtifacts } from './types.js';
 
 export const SOCIAL_WIDTH = 1080;
 export const SOCIAL_HEIGHT = 1350;
@@ -74,7 +74,7 @@ export async function renderSocialAssets(browser: Browser, project: Project, des
     }
 
     const postCards: string[] = [];
-    await loadDocument(page, socialDocument(design, project.bundle.linkedinPosts.map((post, index) => postCardHtml(project, design, post.hook, index)).join(''), CARD_CSS));
+    await loadDocument(page, socialDocument(design, (() => { const used = new Set<string>(); return project.bundle.linkedinPosts.map((post, index) => postCardHtml(project, design, post, index, used)).join(''); })(), CARD_CSS));
     const cards = page.locator('.frame');
     for (let index = 0; index < await cards.count(); index += 1) {
       const file = path.join(outDir, `post-${String(index + 1).padStart(2, '0')}.png`);
@@ -149,21 +149,93 @@ const CARD_CSS = `
 .card-body{flex:1;display:flex;flex-direction:column;justify-content:center;min-height:0;padding-bottom:40px}
 .mark{font-family:var(--font-display);font-size:220px;line-height:.62;height:120px}
 .card-body h2{margin-top:30px;max-height:640px;font-size:104px;line-height:1.06}
+.card-body .kicker{display:flex;align-items:center;gap:22px}
+.card-body .kicker i{width:96px;height:6px;border-radius:3px;background:currentColor}
+.card-body.statement h2{margin-top:48px}
 .card-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:40px}
 .card-foot .who strong{display:block;font:600 36px/1.2 var(--font-text)}
 .card-foot .who span{display:block;margin-top:8px;font:500 27px/1.3 var(--font-text)}
 .card-foot .wave{width:300px;height:64px;flex:none}
+.figure-value{font-family:var(--font-display);font-weight:var(--display-weight);letter-spacing:-.03em;line-height:.9;font-size:230px;font-variant-numeric:lining-nums}
+.figure-value small{font-size:.36em;letter-spacing:0;margin-left:18px}
+.figure-label{margin-top:34px;max-height:260px;font-size:64px;line-height:1.12}
+.card-units{display:grid;gap:14px;margin-top:56px}
+.card-units i{width:36px;height:36px;border-radius:50%;border:3px solid currentColor;opacity:.4}
+.card-units i.on{background:var(--accent);border-color:var(--accent);opacity:1}
+.dark .card-units i.on{background:var(--accent-on-dark);border-color:var(--accent-on-dark)}
+.card-steps{list-style:none;padding:0;margin-top:46px;display:flex;flex-direction:column;gap:30px}
+.card-steps li{display:grid;grid-template-columns:76px 1fr;gap:30px;align-items:center}
+.card-steps .n{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);font:600 32px/1 var(--font-text)}
+.card-steps .t{font-family:var(--font-display);font-weight:var(--display-weight);font-size:50px;line-height:1.12;letter-spacing:var(--display-tracking)}
+.card-title{max-height:300px;font-size:76px;line-height:1.06}
 `;
 
 const CARD_STYLES = ['dark', 'paper', 'accent'] as const;
 
-function postCardHtml(project: Project, design: DesignSystem, hook: string, index: number): string {
+type CardKind =
+  | { kind: 'quote' }
+  | { kind: 'statement' }
+  | { kind: 'figure'; section: CampaignSection }
+  | { kind: 'steps'; section: CampaignSection };
+
+/**
+ * Chooses the visual for a post from what the post actually says: the guide's figure when the post cites it,
+ * the guide's method when the post walks through it, a quotation only when the hook is the speaker's exact words,
+ * and otherwise an editorial statement without quotation marks.
+ */
+export function cardKindFor(project: Project, post: { hook: string; body: string }, used: Set<string>): CardKind {
+  const text = `${post.hook}\n${post.body}`.toLowerCase();
+  for (const section of project.bundle?.sections ?? []) {
+    if (section.layout === 'stat' && section.stat && !used.has(`figure:${section.title}`)) {
+      const numbers = section.stat.value.match(/\d+(?:[.,]\d+)?%?/g) ?? [];
+      if (numbers.length && numbers.every((n) => new RegExp(`(^|[^\\d])${n.replace('.', '\\.')}(?![\\d])`).test(text))) {
+        used.add(`figure:${section.title}`);
+        return { kind: 'figure', section };
+      }
+    }
+    if (section.layout === 'framework' && section.framework?.kind === 'sequence' && !used.has(`steps:${section.title}`)) {
+      const labels = section.framework.items.map((item) => item.label.toLowerCase());
+      const named = text.includes(section.framework.name.toLowerCase());
+      const mentioned = labels.filter((label) => text.includes(label)).length;
+      if (named || mentioned >= 2) {
+        used.add(`steps:${section.title}`);
+        return { kind: 'steps', section };
+      }
+    }
+  }
+  // Verified source quotes count as the speaker's words too, for campaigns whose transcript is not stored.
+  const spoken = [project.transcript ?? '', ...(project.bundle?.sourceReferences ?? []).map((ref) => ref.quote), ...(project.bundle?.sections ?? []).map((section) => section.pullQuote ?? '')].join('\n');
+  return isVerbatim(post.hook, spoken) ? { kind: 'quote' } : { kind: 'statement' };
+}
+
+function postCardHtml(project: Project, design: DesignSystem, post: { hook: string; body: string }, index: number, used: Set<string>): string {
   const style = CARD_STYLES[index % CARD_STYLES.length] ?? 'dark';
   const expert = expertParts(project);
+  const hook = post.hook;
   const waveColor = style === 'dark' ? design.palette.accentOnDark : style === 'accent' ? design.palette.onAccent : design.palette.accentText;
+  const card = cardKindFor(project, post, used);
+  let body: string;
+  if (card.kind === 'figure' && card.section.stat) {
+    const stat = card.section.stat;
+    const ratio = unitRatio(stat.value);
+    const value = ratio ? `${ratio.of}<small>of ${ratio.total}</small>` : escapeHtml(stat.value);
+    body = `<div class="card-body"><div class="label hl">From the guide</div>
+      <div class="figure-value hl" style="margin-top:60px">${value}</div>
+      <p class="figure-label display fit" data-max="64" data-min="40">${escapeHtml(stat.label)}</p>
+      ${ratio && style !== 'accent' ? `<div class="card-units" style="grid-template-columns:repeat(${ratio.total <= 16 ? ratio.total : Math.ceil(ratio.total / Math.ceil(ratio.total / 16))},36px)">${Array.from({ length: ratio.total }, (_, i) => `<i${i < ratio.of ? ' class="on"' : ''}></i>`).join('')}</div>` : ''}</div>`;
+  } else if (card.kind === 'steps' && card.section.framework) {
+    const framework = card.section.framework;
+    body = `<div class="card-body"><div class="label hl">${escapeHtml(framework.name)}</div>
+      <h2 class="card-title display fit" data-max="76" data-min="48" style="margin-top:34px">${escapeHtml(hook)}</h2>
+      <ol class="card-steps">${framework.items.slice(0, 4).map((item, i) => `<li><span class="n">${i + 1}</span><span class="t">${escapeHtml(item.label)}</span></li>`).join('')}</ol></div>`;
+  } else if (card.kind === 'quote') {
+    body = `<div class="card-body"><div class="mark hl">“</div><h2 class="display fit" data-max="104" data-min="56">${escapeHtml(hook)}</h2></div>`;
+  } else {
+    body = `<div class="card-body statement"><div class="kicker label hl"><i></i>${String(index + 1).padStart(2, '0')} / ${String(project.bundle?.linkedinPosts.length ?? 8).padStart(2, '0')}</div><h2 class="display fit" data-max="104" data-min="56">${escapeHtml(hook)}</h2></div>`;
+  }
   return `<section class="frame ${style}">
     <div class="top"><span class="label">${escapeHtml(project.intake.companyName)}</span><span class="label muted">${escapeHtml(displayDomain(project.intake.website))}</span></div>
-    <div class="card-body"><div class="mark hl">“</div><h2 class="display fit" data-max="104" data-min="56">${escapeHtml(hook)}</h2></div>
+    ${body}
     <div class="card-foot"><div class="who"><strong>${escapeHtml(expert.name)}</strong>${expert.role ? `<span class="muted">${escapeHtml(expert.role)}</span>` : ''}</div>
       <div class="wave">${waveformSvg(`${hook}${index}`, { width: 300, height: 64, bars: 30, color: waveColor, opacity: 0.85 })}</div></div>
   </section>`;

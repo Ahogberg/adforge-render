@@ -6,7 +6,7 @@ import archiver from 'archiver';
 import Handlebars from 'handlebars';
 import { chromium, type Browser } from 'playwright';
 import { config } from './config.js';
-import { designSystemFor, displayDomain, displayQuote, waveformSvg, type DesignSystem } from './design.js';
+import { designSystemFor, displayDomain, displayQuote, unitRatio, waveformSvg, type DesignSystem } from './design.js';
 import { renderMotionClips } from './motion.js';
 import { buildPublishingPlan, planStart, publishingPlanIcs, publishingPlanMarkdown, type PlanItem } from './plan.js';
 import { renderSocialAssets } from './social.js';
@@ -230,7 +230,7 @@ function sectionView(section: CampaignSection, index: number) {
     restParagraphs: hasFeature ? section.body.slice(1) : [],
     pullQuote: section.pullQuote ? displayQuote(section.pullQuote) : undefined,
     sourceTimestamp: section.sourceTimestamp,
-    stat: section.stat ? { ...section.stat, size: statSize(section.stat.value) } : undefined,
+    stat: section.stat ? { ...section.stat, size: statSize(section.stat.value), units: statUnits(section.stat.value) } : undefined,
     framework: section.framework ? {
       name: section.framework.name,
       isSequence: section.framework.kind === 'sequence',
@@ -251,6 +251,12 @@ function landingView(project: Project, bundle: CampaignBundle, design: DesignSys
     wave: waveformSvg(bundle.title, { width: 600, height: 80, bars: 72, color: design.palette.accentOnDark, opacity: 0.9 }),
     sectionTitles: bundle.sections.map((section) => section.title),
   };
+}
+
+/** One dot per unit for a small ratio ("19 of 31"), the counted ones filled. */
+function statUnits(value: string): { on: boolean }[] | undefined {
+  const ratio = unitRatio(value);
+  return ratio ? Array.from({ length: ratio.total }, (_, index) => ({ on: index < ratio.of })) : undefined;
 }
 
 function statSize(value: string): number {
