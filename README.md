@@ -13,6 +13,10 @@ Every campaign renders in the client's own design system: the palette is derived
 - **Post visuals:** one 1080x1350 card per LinkedIn post, built from its hook.
 - **Motion clips:** up to two 4:5 MP4 clips built only from verified material: a figure clip (counter, unit chart, payoff) and a quote clip.
 - **Clips from the recording:** when the client uploads the audio or video, up to two 15-55 second captioned clips cut around verified quotes, framed in the brand, loudness-normalised to -16 LUFS. Audio-only sources become audiograms. Captions use word-level timings from `OPENAI_CAPTION_MODEL` (default `whisper-1`), or estimated timings in demo mode.
+- **9:16 versions:** every clip and the trailer also come as a 1080x1920 file for Reels, Shorts and TikTok, padded in the clip's own background colour. Clips alternate between the dark and the paper theme.
+- **Guide mockups:** a standing book, an open spread and a tablet shot of the guide, rendered from its own pages in the client's palette (`mockups/`).
+- **Designed emails:** the three emails as send-ready HTML in the client's brand (tables and inline styles only), the first opening with the spread mockup, every call to action pointing at the hosted guide page. Paste into any ESP; replace `{{unsubscribe_url}}` with its merge tag. PNG previews are shown on the review page.
+- **Hosted guide page:** `afterwordmonthly.com/g/{firm}` (the site rewrites `/g/*` to this engine) goes live when the campaign is paid: book mockup hero, sign-up form, thank-you page with the PDF. Sign-ups are saved on the project (`leads`) and the operator is notified. Set `ADFORGE_GUIDE_URL` to host it elsewhere.
 - Eight LinkedIn posts, three emails and landing-page copy in editable Markdown and HTML, the campaign JSON, and the source-reference map, all in one ZIP.
 
 Video needs `ffmpeg` and `ffprobe` on the server (installed in the Docker image; set `FFMPEG_PATH`/`FFPROBE_PATH` to override). Without them the campaign still renders and the dashboard notes that clips were skipped; rendering problems never block delivery of the guide.

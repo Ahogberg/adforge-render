@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Browser } from 'playwright';
 import { transcribeWords, type TimedWord } from './ai.js';
 import { displayQuote, escapeHtml, type DesignSystem } from './design.js';
-import { ffmpegAvailable, probeUpload, runFfmpeg } from './media.js';
+import { ffmpegAvailable, probeUpload, runFfmpeg, verticalVersion } from './media.js';
 import { parseTimestamp, parseTranscriptSegments, type TranscriptSegment } from './quality.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import type { CampaignBundle, Project, VideoArtifact } from './types.js';
@@ -247,7 +247,9 @@ export async function renderSpeakerClips(browser: Browser, project: Project, des
         await rename(partial, file);
         const poster = path.join(outDir, `${name}.poster.jpg`);
         await runFfmpeg(['-ss', Math.min(2, duration / 2).toFixed(2), '-i', file, '-frames:v', '1', '-q:v', '4', poster]);
-        clips.push({ file, poster, kind, title: window.headline, durationSeconds: Math.round(duration * 10) / 10, sourceStart: window.start, sourceEnd: window.end });
+        const vertical = path.join(outDir, `${name}-9x16.mp4`);
+        const verticalMade = await verticalVersion(file, vertical, design.palette.dark).then(() => true, (error: unknown) => { notes.push(`9:16 version of ${name} failed: ${error instanceof Error ? error.message : String(error)}`); return false; });
+        clips.push({ file, poster, kind, title: window.headline, durationSeconds: Math.round(duration * 10) / 10, sourceStart: window.start, sourceEnd: window.end, background: design.palette.dark, ...(verticalMade ? { vertical } : {}) });
       } catch (error) {
         await page.setViewportSize({ width: SOCIAL_WIDTH, height: SOCIAL_HEIGHT }).catch(() => undefined);
         notes.push(`Clip ${index + 1} from the recording could not be rendered: ${error instanceof Error ? error.message : String(error)}`);
@@ -307,7 +309,7 @@ async function composeClip(input: ComposeInput): Promise<void> {
 
 const FRAME_CSS = `
 .frame{position:relative;width:${SOCIAL_WIDTH}px;height:${SOCIAL_HEIGHT}px;background:var(--dark);color:var(--on-dark);overflow:hidden}
-.glow{position:absolute;inset:0;background:radial-gradient(900px 600px at 88% 4%,color-mix(in srgb,var(--accent-on-dark) 14%,transparent),transparent 62%)}
+.glow{position:absolute;inset:0;background:radial-gradient(900px 300px at 88% 24%,color-mix(in srgb,var(--accent-on-dark) 14%,transparent),transparent 62%)}
 .abs{position:absolute;left:96px;right:96px}
 .topbar{top:96px;display:flex;justify-content:space-between;color:var(--muted-on-dark)}
 .topbar b{color:var(--on-dark);font-weight:600}

@@ -178,6 +178,10 @@ export interface VideoArtifact {
   durationSeconds: number;
   /** True when the speaker's own voice plays under a motion clip. */
   voiced?: boolean;
+  /** Background colour of the clip, used to extend it to 9:16. */
+  background?: string;
+  /** The same clip in 9:16 for Reels, Shorts, TikTok and LinkedIn on phones. */
+  vertical?: string;
   /** Source window for speaker clips, in seconds. */
   sourceStart?: number;
   sourceEnd?: number;
@@ -201,6 +205,12 @@ export interface ProjectArtifacts {
   speakerClips?: VideoArtifact[];
   /** 30-60 s episode trailer stitched from the clips with a closing card. */
   trailer?: VideoArtifact;
+  /** Product shots of the guide: standing book, open spread, tablet. */
+  mockups?: { book: string; spread: string; tablet: string };
+  /** Designed, send-ready HTML emails in the client's brand, one per email in the sequence. */
+  emailHtml?: string[];
+  /** PNG preview of each designed email, for the review page. */
+  emailPreviews?: string[];
   /** Typography and palette decisions, for the operator. */
   designSummary?: string;
   /** Non-blocking render problems the operator should know about. */
@@ -212,6 +222,12 @@ export interface ProjectEvent {
   at: string;
   type: 'status' | 'note' | 'approval' | 'error';
   message: string;
+}
+
+export interface GuideLead {
+  firstName: string;
+  email: string;
+  at: string;
 }
 
 export interface Project {
@@ -234,6 +250,10 @@ export interface Project {
   prospectId?: string;
   clientId?: string;
   approvedAt?: string;
+  /** Path segment of the hosted guide page (/g/{guideSlug}); unique across projects. */
+  guideSlug?: string;
+  /** Sign-ups from the hosted guide page. */
+  leads?: GuideLead[];
   /** Set by the operator when payment for this campaign has been received; unlocks downloads on the review page. */
   paidAt?: string;
   /** What the client paid through Stripe Checkout; absent when the operator marked the payment by hand. */

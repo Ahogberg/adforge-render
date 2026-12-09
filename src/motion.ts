@@ -1,8 +1,8 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright';
 import { displayQuote, escapeHtml, unitRatio, type DesignSystem } from './design.js';
-import { audioEnvelope, encodeJpegFrames, ffmpegAvailable, probeUpload } from './media.js';
+import { audioEnvelope, encodeJpegFrames, ffmpegAvailable, probeUpload, verticalVersion } from './media.js';
 import { locateSpokenQuote, type SpokenQuote } from './speaker-clips.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import { effectiveLayout, type CampaignBundle, type Project, type VideoArtifact } from './types.js';
@@ -19,6 +19,12 @@ interface Voice { spoken: SpokenQuote; offset: number; times: number[]; envelope
 
 /** Seconds of animation before the voice starts. */
 const VOICE_LEAD = 0.7;
+
+/** Clips alternate between the dark and the paper world of the brand, so a feed of them does not look like one template. */
+export type SceneTheme = 'dark' | 'paper';
+export function sceneTheme(spec: MotionSpec): SceneTheme {
+  return spec.kind === 'quote' ? 'paper' : 'dark';
+}
 
 /**
  * Chooses the clips from content that already passed the source checks: guide figures
@@ -84,7 +90,8 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
       const partial = path.join(outDir, `.${name}.partial.mp4`);
       const poster = path.join(outDir, `${name}.poster.jpg`);
       try {
-        await loadDocument(page, socialDocument(design, sceneHtml(project, design, spec), SCENE_CSS));
+        const theme = sceneTheme(spec);
+        await loadDocument(page, socialDocument(design, sceneHtml(project, design, spec, theme), SCENE_CSS));
         const duration = await page.evaluate(() => (window as unknown as { setupScene: () => number }).setupScene());
         const frames = Math.round(duration * MOTION_FPS);
         const voice = spec.kind === 'quote' ? spec.voice : undefined;
@@ -102,7 +109,10 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
         // Only a complete file ever gets the final name, so a failed clip never reaches the delivery zip.
         await rename(partial, file);
         await writeFile(poster, await page.screenshot({ type: 'jpeg', quality: 85 }));
-        clips.push({ file, poster, kind: spec.kind, durationSeconds: frames / MOTION_FPS, title: spec.kind === 'stat' ? `${spec.value} ${spec.label}` : displayQuote(spec.quote), ...(voice ? { voiced: true, sourceStart: voice.spoken.start, sourceEnd: voice.spoken.end } : {}) });
+        const background = theme === 'paper' ? design.palette.paper : design.palette.dark;
+        const vertical = path.join(outDir, `${name}-9x16.mp4`);
+        await verticalVersion(file, vertical, background).catch((error: unknown) => notes.push(`9:16 version of motion clip ${index + 1} failed: ${error instanceof Error ? error.message : String(error)}`));
+        clips.push({ file, poster, kind: spec.kind, durationSeconds: frames / MOTION_FPS, title: spec.kind === 'stat' ? `${spec.value} ${spec.label}` : displayQuote(spec.quote), background, ...(await exists(vertical) ? { vertical } : {}), ...(voice ? { voiced: true, sourceStart: voice.spoken.start, sourceEnd: voice.spoken.end } : {}) });
       } catch (error) {
         await rm(partial, { force: true });
         notes.push(`Motion clip ${index + 1} could not be rendered: ${error instanceof Error ? error.message : String(error)}`);
@@ -114,6 +124,10 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
   return { clips, notes };
 }
 
+async function exists(file: string): Promise<boolean> {
+  return access(file).then(() => true, () => false);
+}
+
 /** When each displayed word should appear: on the spoken word it corresponds to, proportionally when the counts differ. */
 export function wordTimes(spoken: SpokenQuote, shown: number): number[] {
   const words = spoken.words;
@@ -123,7 +137,8 @@ export function wordTimes(spoken: SpokenQuote, shown: number): number[] {
 
 const SCENE_CSS = `
 .stage{position:relative;width:${SOCIAL_WIDTH}px;height:${SOCIAL_HEIGHT}px;overflow:hidden;background:var(--dark);color:var(--on-dark)}
-.glow{position:absolute;inset:0;background:radial-gradient(900px 700px at 86% 6%,color-mix(in srgb,var(--accent-on-dark) 16%,transparent),transparent 62%)}
+.theme-paper{--dark:var(--paper);--on-dark:var(--ink);--accent-on-dark:var(--accent-text);--muted-on-dark:var(--muted);--rule-on-dark:var(--rule)}
+.glow{position:absolute;inset:0;background:radial-gradient(900px 560px at 86% 42%,color-mix(in srgb,var(--accent-on-dark) 16%,transparent),transparent 62%)}
 .abs{position:absolute;left:96px;right:96px}
 .topbar{top:96px;display:flex;justify-content:space-between;color:var(--muted-on-dark)}
 .topbar b{color:var(--on-dark);font-weight:600}
@@ -155,7 +170,7 @@ const SCENE_CSS = `
 .chip{padding:22px 28px;border:2px solid var(--accent-on-dark);border-radius:6px;color:var(--accent-on-dark);font:600 28px/1 var(--font-text)}
 `;
 
-function sceneHtml(project: Project, design: DesignSystem, spec: MotionSpec): string {
+function sceneHtml(project: Project, design: DesignSystem, spec: MotionSpec, theme: SceneTheme = 'dark'): string {
   const expert = expertParts(project);
   const sourceType = project.intake.sourceType;
   const cta = project.bundle?.landingPage.buttonLabel || 'Get the guide';
@@ -167,7 +182,7 @@ function sceneHtml(project: Project, design: DesignSystem, spec: MotionSpec): st
     <div class="abs foot" id="foot"><div class="who"><strong>${escapeHtml(expert.name)}</strong>${expert.role ? `<span>${escapeHtml(expert.role)}</span>` : ''}</div><div class="chip">${escapeHtml(cta)}</div></div>`;
   const words = (text: string) => escapeHtml(text).split(/\s+/).map((word) => `<span class="w">${word} </span>`).join('');
   const body = spec.kind === 'stat' ? statBody(spec, words) : quoteBody(spec, words);
-  return `<div class="stage"><div class="glow"></div>${chrome}${body}</div><script>${SCENE_SCRIPT}\nwindow.SPEC=${scriptJson({ kind: spec.kind, ...(spec.kind === 'stat' ? { value: spec.value } : {}), ...(spec.kind === 'quote' && spec.voice ? { voice: { offset: spec.voice.offset, duration: spec.voice.spoken.end - spec.voice.spoken.start, times: spec.voice.times, env: spec.voice.envelope.map((v) => Math.round(v * 100) / 100) } } : {}), accent: design.palette.accentOnDark })};</script>`;
+  return `<div class="stage theme-${theme}"><div class="glow"></div>${chrome}${body}</div><script>${SCENE_SCRIPT}\nwindow.SPEC=${scriptJson({ kind: spec.kind, ...(spec.kind === 'stat' ? { value: spec.value } : {}), ...(spec.kind === 'quote' && spec.voice ? { voice: { offset: spec.voice.offset, duration: spec.voice.spoken.end - spec.voice.spoken.start, times: spec.voice.times, env: spec.voice.envelope.map((v) => Math.round(v * 100) / 100) } } : {}), accent: theme === 'paper' ? design.palette.accent : design.palette.accentOnDark })};</script>`;
 }
 
 /** JSON that is safe inside an inline <script>: model text can never close the tag. */

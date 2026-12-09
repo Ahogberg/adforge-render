@@ -14,6 +14,8 @@ export const config = {
     .filter(Boolean),
   publicUrl: process.env.ADFORGE_PUBLIC_URL || 'http://localhost:3001',
   marketingUrl: process.env.ADFORGE_MARKETING_URL || 'https://afterwordmonthly.com',
+  /** Public base of the hosted guide pages; the site rewrites /g/* to this engine. */
+  guideBaseUrl: (process.env.ADFORGE_GUIDE_URL || `${process.env.ADFORGE_MARKETING_URL || 'https://afterwordmonthly.com'}/g`).replace(/\/$/, ''),
   openaiKey: process.env.OPENAI_API_KEY || '',
   contentModel: process.env.OPENAI_CONTENT_MODEL || 'gpt-5.6-luna',
   transcriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-transcribe-diarize',

@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright';
 import { displayDomain, escapeHtml, type DesignSystem } from './design.js';
-import { ffmpegAvailable, probe, runFfmpeg } from './media.js';
+import { ffmpegAvailable, probe, runFfmpeg, VERTICAL_HEIGHT, VERTICAL_WIDTH } from './media.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import type { Project, ProjectArtifacts, VideoArtifact } from './types.js';
 
@@ -49,30 +49,17 @@ export async function renderTrailer(browser: Browser, project: Project, design: 
     await page.close();
   }
   try {
-    const args: string[] = [];
-    for (const part of parts) args.push('-i', part.file);
-    args.push('-loop', '1', '-framerate', String(FPS), '-t', String(CARD_SECONDS), '-i', card);
-    args.push('-f', 'lavfi', '-t', String(CARD_SECONDS), '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
-    const filters: string[] = [];
-    const streams: string[] = [];
-    parts.forEach((_, i) => {
-      filters.push(`[${i}:v]scale=${SOCIAL_WIDTH}:${SOCIAL_HEIGHT}:force_original_aspect_ratio=decrease,pad=${SOCIAL_WIDTH}:${SOCIAL_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FPS},format=yuv420p[v${i}]`);
-      filters.push(`[${i}:a]aformat=sample_rates=48000:channel_layouts=stereo[a${i}]`);
-      streams.push(`[v${i}][a${i}]`);
-    });
-    const c = parts.length;
-    filters.push(`[${c}:v]setsar=1,fps=${FPS},format=yuv420p,fade=t=in:st=0:d=0.45[v${c}]`);
-    filters.push(`[${c + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo[a${c}]`);
-    streams.push(`[v${c}][a${c}]`);
-    filters.push(`${streams.join('')}concat=n=${c + 1}:v=1:a=1[vout][aout]`);
-    args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', partial);
-    await runFfmpeg(args);
+    const vertical = path.join(outDir, 'episode-trailer-9x16.mp4');
+    await concatenate(parts, card, partial, { width: SOCIAL_WIDTH, height: SOCIAL_HEIGHT });
     await rename(partial, file);
+    // The 9:16 cut extends each part in its own background, so the switch between dark and paper reads as a cut, not a frame.
+    const verticalMade = await concatenate(parts, card, partial, { width: VERTICAL_WIDTH, height: VERTICAL_HEIGHT, cardColor: design.palette.paper, fallback: design.palette.dark })
+      .then(() => rename(partial, vertical)).then(() => true, () => false);
     await runFfmpeg(['-i', card, '-q:v', '3', poster]);
     const info = await probe(file);
     return {
-      trailer: { file, poster, kind: 'trailer', title: `Episode trailer · ${project.bundle?.title ?? project.intake.companyName}`, durationSeconds: Math.round(info.durationSeconds * 10) / 10, voiced: parts.some((part) => part.voiced || part.kind === 'speaker' || part.kind === 'audiogram') },
-      notes: [],
+      trailer: { file, poster, kind: 'trailer', title: `Episode trailer · ${project.bundle?.title ?? project.intake.companyName}`, durationSeconds: Math.round(info.durationSeconds * 10) / 10, background: design.palette.paper, ...(verticalMade ? { vertical } : {}), voiced: parts.some((part) => part.voiced || part.kind === 'speaker' || part.kind === 'audiogram') },
+      notes: verticalMade ? [] : ['The 9:16 trailer could not be rendered.'],
     };
   } catch (error) {
     await rm(partial, { force: true });
@@ -82,9 +69,31 @@ export async function renderTrailer(browser: Browser, project: Project, design: 
   }
 }
 
+async function concatenate(parts: VideoArtifact[], card: string, output: string, frame: { width: number; height: number; cardColor?: string; fallback?: string }): Promise<void> {
+  const pad = (color: string | undefined) => `0x${(color ?? frame.fallback ?? '#000000').replace('#', '')}`;
+  const args: string[] = [];
+  for (const part of parts) args.push('-i', part.file);
+  args.push('-loop', '1', '-framerate', String(FPS), '-t', String(CARD_SECONDS), '-i', card);
+  args.push('-f', 'lavfi', '-t', String(CARD_SECONDS), '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+  const filters: string[] = [];
+  const streams: string[] = [];
+  parts.forEach((_, i) => {
+    filters.push(`[${i}:v]scale=${frame.width}:${frame.height}:force_original_aspect_ratio=decrease,pad=${frame.width}:${frame.height}:(ow-iw)/2:(oh-ih)/2:color=${pad(parts[i]?.background)},setsar=1,fps=${FPS},format=yuv420p[v${i}]`);
+    filters.push(`[${i}:a]aformat=sample_rates=48000:channel_layouts=stereo[a${i}]`);
+    streams.push(`[v${i}][a${i}]`);
+  });
+  const c = parts.length;
+  filters.push(`[${c}:v]scale=${frame.width}:${frame.height}:force_original_aspect_ratio=decrease,pad=${frame.width}:${frame.height}:(ow-iw)/2:(oh-ih)/2:color=${pad(frame.cardColor)},setsar=1,fps=${FPS},format=yuv420p,fade=t=in:st=0:d=0.45[v${c}]`);
+  filters.push(`[${c + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo[a${c}]`);
+  streams.push(`[v${c}][a${c}]`);
+  filters.push(`${streams.join('')}concat=n=${c + 1}:v=1:a=1[vout][aout]`);
+  args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', output);
+  await runFfmpeg(args);
+}
+
 const CARD_CSS = `
 .card{position:relative;width:${SOCIAL_WIDTH}px;height:${SOCIAL_HEIGHT}px;overflow:hidden;background:var(--paper);color:var(--ink)}
-.glow{position:absolute;inset:0;background:radial-gradient(900px 700px at 50% 30%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 65%)}
+.glow{position:absolute;inset:0;background:radial-gradient(900px 600px at 50% 46%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 65%)}
 .card .top{position:absolute;left:92px;right:92px;top:88px}
 .stage{position:absolute;left:0;right:0;top:170px;height:700px;perspective:2000px;display:grid;place-items:center}
 .tablet{width:430px;height:600px;border-radius:34px;background:#141414;padding:18px;transform:rotateX(10deg) rotateY(-14deg) rotateZ(3deg);box-shadow:30px 50px 70px rgba(40,30,20,.28),inset 0 0 0 2px #2b2b2b}

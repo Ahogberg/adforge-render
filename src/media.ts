@@ -43,6 +43,18 @@ export function audioEnvelope(file: string, start: number, duration: number, fps
   });
 }
 
+export const VERTICAL_WIDTH = 1080;
+export const VERTICAL_HEIGHT = 1920;
+
+/**
+ * Extends a 4:5 clip to 9:16 in its own background colour. The 4:5 layout sits in the middle,
+ * which keeps every line inside the safe area that Reels, Shorts and TikTok leave free of buttons.
+ */
+export async function verticalVersion(input: string, output: string, background: string): Promise<void> {
+  const color = `0x${background.replace('#', '')}`;
+  await runFfmpeg(['-i', input, '-vf', `scale=${VERTICAL_WIDTH}:-2,pad=${VERTICAL_WIDTH}:${VERTICAL_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=${color},setsar=1`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', output]);
+}
+
 /** Runs ffmpeg and rejects with the tail of its log on failure. */
 export function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
