@@ -2,7 +2,8 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright';
 import { displayQuote, escapeHtml, unitRatio, type DesignSystem } from './design.js';
-import { encodeJpegFrames, ffmpegAvailable } from './media.js';
+import { audioEnvelope, encodeJpegFrames, ffmpegAvailable, probeUpload } from './media.js';
+import { locateSpokenQuote, type SpokenQuote } from './speaker-clips.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import { effectiveLayout, type CampaignBundle, type Project, type VideoArtifact } from './types.js';
 
@@ -11,7 +12,13 @@ const MAX_CLIPS = 2;
 
 export type MotionSpec =
   | { kind: 'stat'; setup: string; value: string; label: string; payoff: string; timestamp: string }
-  | { kind: 'quote'; quote: string; timestamp?: string };
+  | { kind: 'quote'; quote: string; timestamp?: string; voice?: Voice };
+
+/** The speaker saying the quote: where it is in the recording, when each displayed word lands, and its loudness per frame. */
+interface Voice { spoken: SpokenQuote; offset: number; times: number[]; envelope: number[] }
+
+/** Seconds of animation before the voice starts. */
+const VOICE_LEAD = 0.7;
 
 /**
  * Chooses the clips from content that already passed the source checks: guide figures
@@ -49,6 +56,26 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
   await mkdir(outDir, { recursive: true });
   const clips: VideoArtifact[] = [];
   const notes: string[] = [];
+  // With the recording uploaded, the quote clip carries the speaker's own voice under the words.
+  const recording = project.sourceFile ? await probeUpload(project.sourceFile).catch(() => undefined) : undefined;
+  for (const spec of specs) {
+    if (spec.kind !== 'quote' || !recording?.hasAudio || !project.sourceFile) continue;
+    try {
+      const spoken = await locateSpokenQuote(project, spec.quote, spec.timestamp, recording.durationSeconds, path.join(outDir, '.work'));
+      if (spoken) {
+        const shown = displayQuote(spec.quote).split(/\s+/).filter(Boolean).length;
+        spec.voice = {
+          spoken,
+          offset: VOICE_LEAD,
+          times: wordTimes(spoken, shown),
+          envelope: await audioEnvelope(project.sourceFile, spoken.start, spoken.end - spoken.start, MOTION_FPS),
+        };
+      }
+    } catch (error) {
+      notes.push(`The quote clip uses no voice: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  await rm(path.join(outDir, '.work'), { recursive: true, force: true });
   const page = await browser.newPage({ viewport: { width: SOCIAL_WIDTH, height: SOCIAL_HEIGHT }, deviceScaleFactor: 1 });
   try {
     for (const [index, spec] of specs.entries()) {
@@ -60,7 +87,8 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
         await loadDocument(page, socialDocument(design, sceneHtml(project, design, spec), SCENE_CSS));
         const duration = await page.evaluate(() => (window as unknown as { setupScene: () => number }).setupScene());
         const frames = Math.round(duration * MOTION_FPS);
-        const encoder = encodeJpegFrames(partial, MOTION_FPS);
+        const voice = spec.kind === 'quote' ? spec.voice : undefined;
+        const encoder = encodeJpegFrames(partial, MOTION_FPS, voice && project.sourceFile ? { file: project.sourceFile, start: voice.spoken.start, duration: voice.spoken.end - voice.spoken.start, delay: voice.offset } : undefined);
         try {
           for (let frame = 0; frame < frames; frame += 1) {
             await page.evaluate((t) => (window as unknown as { renderFrame: (time: number) => void }).renderFrame(t), frame / MOTION_FPS);
@@ -74,7 +102,7 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
         // Only a complete file ever gets the final name, so a failed clip never reaches the delivery zip.
         await rename(partial, file);
         await writeFile(poster, await page.screenshot({ type: 'jpeg', quality: 85 }));
-        clips.push({ file, poster, kind: spec.kind, durationSeconds: frames / MOTION_FPS, title: spec.kind === 'stat' ? `${spec.value} ${spec.label}` : displayQuote(spec.quote) });
+        clips.push({ file, poster, kind: spec.kind, durationSeconds: frames / MOTION_FPS, title: spec.kind === 'stat' ? `${spec.value} ${spec.label}` : displayQuote(spec.quote), ...(voice ? { voiced: true, sourceStart: voice.spoken.start, sourceEnd: voice.spoken.end } : {}) });
       } catch (error) {
         await rm(partial, { force: true });
         notes.push(`Motion clip ${index + 1} could not be rendered: ${error instanceof Error ? error.message : String(error)}`);
@@ -84,6 +112,13 @@ export async function renderMotionClips(browser: Browser, project: Project, desi
     await page.close();
   }
   return { clips, notes };
+}
+
+/** When each displayed word should appear: on the spoken word it corresponds to, proportionally when the counts differ. */
+export function wordTimes(spoken: SpokenQuote, shown: number): number[] {
+  const words = spoken.words;
+  if (!words.length || !shown) return [];
+  return Array.from({ length: shown }, (_, i) => words[Math.min(words.length - 1, Math.round((i * words.length) / shown))]?.start ?? 0);
 }
 
 const SCENE_CSS = `
@@ -108,6 +143,9 @@ const SCENE_CSS = `
 .underline{left:96px;right:auto;height:6px;background:var(--accent-on-dark);transform-origin:left;border-radius:3px}
 .mark{top:200px;font-family:var(--font-display);font-size:300px;line-height:1;height:200px;color:var(--accent-on-dark);transform-origin:20% 70%}
 .quote{top:430px;max-height:520px;font-size:84px;line-height:1.1}
+.voicewave{top:250px;left:330px;height:120px;display:flex;align-items:center;gap:8px}
+.voicewave i{flex:1;height:100%;border-radius:6px;background:var(--accent-on-dark);transform-origin:center;opacity:.9}
+.voicetag{top:392px;left:330px;color:var(--muted-on-dark)}
 .source{top:1010px;display:flex;align-items:center;gap:14px;color:var(--muted-on-dark)}
 .source i{width:12px;height:12px;border-radius:50%;background:var(--accent-on-dark)}
 .footline{top:1068px;height:2px;background:var(--rule-on-dark);transform-origin:left}
@@ -129,7 +167,7 @@ function sceneHtml(project: Project, design: DesignSystem, spec: MotionSpec): st
     <div class="abs foot" id="foot"><div class="who"><strong>${escapeHtml(expert.name)}</strong>${expert.role ? `<span>${escapeHtml(expert.role)}</span>` : ''}</div><div class="chip">${escapeHtml(cta)}</div></div>`;
   const words = (text: string) => escapeHtml(text).split(/\s+/).map((word) => `<span class="w">${word} </span>`).join('');
   const body = spec.kind === 'stat' ? statBody(spec, words) : quoteBody(spec, words);
-  return `<div class="stage"><div class="glow"></div>${chrome}${body}</div><script>${SCENE_SCRIPT}\nwindow.SPEC=${scriptJson({ kind: spec.kind, ...(spec.kind === 'stat' ? { value: spec.value } : {}), accent: design.palette.accentOnDark })};</script>`;
+  return `<div class="stage"><div class="glow"></div>${chrome}${body}</div><script>${SCENE_SCRIPT}\nwindow.SPEC=${scriptJson({ kind: spec.kind, ...(spec.kind === 'stat' ? { value: spec.value } : {}), ...(spec.kind === 'quote' && spec.voice ? { voice: { offset: spec.voice.offset, duration: spec.voice.spoken.end - spec.voice.spoken.start, times: spec.voice.times, env: spec.voice.envelope.map((v) => Math.round(v * 100) / 100) } } : {}), accent: design.palette.accentOnDark })};</script>`;
 }
 
 /** JSON that is safe inside an inline <script>: model text can never close the tag. */
@@ -150,7 +188,8 @@ function statBody(spec: Extract<MotionSpec, { kind: 'stat' }>, words: (text: str
 }
 
 function quoteBody(spec: Extract<MotionSpec, { kind: 'quote' }>, words: (text: string) => string): string {
-  return `<div class="abs mark" id="mark">“</div><div class="abs quote display fit" id="quote" data-max="104" data-min="50">${words(displayQuote(spec.quote))}</div>`;
+  const wave = spec.voice ? `<div class="abs voicewave" id="wave">${'<i></i>'.repeat(36)}</div><div class="abs voicetag label" id="voicetag">In their own words</div>` : '';
+  return `<div class="abs mark" id="mark">“</div>${wave}<div class="abs quote display fit" id="quote" data-max="104" data-min="50">${words(displayQuote(spec.quote))}</div>`;
 }
 
 /** Runs in the page: deterministic, frame-addressable animation (no timers), so every render is identical. */
@@ -181,7 +220,8 @@ window.setupScene=function(){
     var pay=$('payoff');$('underline').style.top=(pay.offsetTop+pay.offsetHeight+38)+'px';$('underline').style.width='200px';
   } else {
     var qWords=$('quote').children.length,stagger=Math.max(0.06,Math.min(0.14,3.6/qWords));
-    T.quoteStart=0.55;T.stagger=stagger;T.quoteEnd=T.quoteStart+qWords*stagger+0.7;T.outro=Math.max(T.quoteEnd+0.9,5.2);T.end=T.outro+3.2;
+    if(s.voice){T.quoteStart=s.voice.offset;T.quoteEnd=s.voice.offset+s.voice.duration;T.outro=Math.max(T.quoteEnd+0.3,5.2);T.end=T.outro+3.0;}
+    else{T.quoteStart=0.55;T.stagger=stagger;T.quoteEnd=T.quoteStart+qWords*stagger+0.7;T.outro=Math.max(T.quoteEnd+0.9,5.2);T.end=T.outro+3.2;}
   }
   window.renderFrame(0);return T.end;
 };
@@ -206,7 +246,13 @@ window.renderFrame=function(t){
     $('underline').style.transform='scaleX('+inOut(p(t,T.payoffEnd-0.2,0.7))+')';
   } else {
     var m=outCubic(p(t,0.15,0.7));$('mark').style.opacity=m;$('mark').style.transform='scale('+(0.7+0.3*m)+')';
-    words($('quote'),t,T.quoteStart,T.stagger,0.6,50);
+    if(s.voice){
+      [].forEach.call($('quote').children,function(w,i){var k=outCubic(p(t,s.voice.offset+(s.voice.times[i]||0)-0.08,0.35));w.style.opacity=k;w.style.transform='translateY('+((1-k)*30)+'px)'});
+      var bars=$('wave').children,n=bars.length,f=Math.round((t-s.voice.offset)*30),env=s.voice.env;
+      var on=outCubic(p(t,0.2,0.5))*(1-p(t,T.quoteEnd+0.2,0.6));
+      [].forEach.call(bars,function(b,i){var idx=f-(n-1-i)*2;var v=idx>=0&&idx<env.length?env[idx]:0;b.style.transform='scaleY('+Math.max(0.06,v*on)+')'});
+      fadeUp($('voicetag'),t,0.3,0.5,10);$('voicetag').style.opacity=Math.min(+$('voicetag').style.opacity,1-p(t,T.quoteEnd+0.2,0.6));
+    } else words($('quote'),t,T.quoteStart,T.stagger,0.6,50);
   }
   fadeUp($('source'),t,T.outro,0.6,16);
   $('footline').style.transform='scaleX('+inOut(p(t,T.outro+0.1,0.8))+')';

@@ -174,8 +174,10 @@ export interface VideoArtifact {
   file: string;
   poster: string;
   title: string;
-  kind: 'stat' | 'quote' | 'speaker' | 'audiogram';
+  kind: 'stat' | 'quote' | 'speaker' | 'audiogram' | 'trailer';
   durationSeconds: number;
+  /** True when the speaker's own voice plays under a motion clip. */
+  voiced?: boolean;
   /** Source window for speaker clips, in seconds. */
   sourceStart?: number;
   sourceEnd?: number;
@@ -197,6 +199,8 @@ export interface ProjectArtifacts {
   postCards?: string[];
   motionClips?: VideoArtifact[];
   speakerClips?: VideoArtifact[];
+  /** 30-60 s episode trailer stitched from the clips with a closing card. */
+  trailer?: VideoArtifact;
   /** Typography and palette decisions, for the operator. */
   designSummary?: string;
   /** Non-blocking render problems the operator should know about. */

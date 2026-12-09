@@ -130,6 +130,7 @@ function describeArtifacts(artifacts: ProjectArtifacts): string {
   if (artifacts.carouselSlides?.length) parts.push(`${artifacts.carouselSlides.length}-slide carousel`);
   if (artifacts.postCards?.length) parts.push(`${artifacts.postCards.length} post visuals`);
   if (artifacts.motionClips?.length) parts.push(`${artifacts.motionClips.length} motion clip${artifacts.motionClips.length === 1 ? '' : 's'}`);
+  if (artifacts.trailer) parts.push(`a ${Math.round(artifacts.trailer.durationSeconds)} s episode trailer`);
   if (artifacts.speakerClips?.length) parts.push(`${artifacts.speakerClips.length} clip${artifacts.speakerClips.length === 1 ? '' : 's'} from the recording`);
   return parts.join(', ');
 }

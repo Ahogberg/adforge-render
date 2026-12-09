@@ -19,12 +19,12 @@ const template = Handlebars.compile(`<!doctype html><html lang="en"><head><meta 
 
 Handlebars.registerHelper('inc', (value: number) => value + 1);
 
-const VIDEO_LABELS: Record<VideoArtifact['kind'], string> = { stat: 'Figure clip', quote: 'Quote clip', speaker: 'Clip from the recording', audiogram: 'Audio clip' };
+const VIDEO_LABELS: Record<VideoArtifact['kind'], string> = { stat: 'Figure clip', quote: 'Quote clip', speaker: 'Clip from the recording', audiogram: 'Audio clip', trailer: 'Episode trailer' };
 
 /** Every file a client may load from the review page; nothing outside this list is ever served. */
 export function reviewAssetFiles(artifacts: ProjectArtifacts | undefined, paid = false): string[] {
   if (!artifacts) return [];
-  const videos = [...(artifacts.motionClips ?? []), ...(artifacts.speakerClips ?? [])];
+  const videos = [...(artifacts.trailer ? [artifacts.trailer] : []), ...(artifacts.motionClips ?? []), ...(artifacts.speakerClips ?? [])];
   return [
     // Before payment the review is view-only: the guide is shown as page images and the PDFs are not served.
     ...(paid ? [artifacts.pdf, artifacts.carouselPdf, artifacts.briefPdf, artifacts.publishingPlanIcs].filter((file): file is string => Boolean(file)) : []),
@@ -50,7 +50,7 @@ export function renderReviewPage(project: Project): string {
   const asset = (file: string | undefined) => (file ? `/review/${encodeURIComponent(project.reviewToken)}/assets/${encodeURIComponent(path.basename(file))}` : undefined);
   const artifacts = project.artifacts;
   const paid = Boolean(project.paidAt);
-  const videos = [...(artifacts?.motionClips ?? []), ...(artifacts?.speakerClips ?? [])];
+  const videos = [...(artifacts?.trailer ? [artifacts.trailer] : []), ...(artifacts?.motionClips ?? []), ...(artifacts?.speakerClips ?? [])];
   const slides = (artifacts?.carouselSlides ?? []).map((file) => asset(file));
   const extras = [
     slides.length ? `${slides.length}-slide carousel` : '',

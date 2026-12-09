@@ -93,6 +93,56 @@ function expandWindow(segments: TranscriptSegment[], index: number, quote: strin
   return end - start >= 6 ? { start, end } : undefined;
 }
 
+/** The exact moment a verified quote is spoken, with its words timed from the start of that moment. */
+export interface SpokenQuote { start: number; end: number; words: TimedWord[] }
+
+/**
+ * Finds where a quote is said in the uploaded recording, down to the word when word timings are
+ * available (estimated from the transcript otherwise), so the voice can be laid under its animation.
+ */
+export async function locateSpokenQuote(project: Project, quote: string, timestamp: string | undefined, mediaDuration: number, workDir: string): Promise<SpokenQuote | undefined> {
+  if (!project.sourceFile) return undefined;
+  const segments = parseTranscriptSegments(project.transcript);
+  const index = locateQuote(segments, quote, timestamp);
+  const first = segments[index];
+  if (!first) return undefined;
+  const tail = ` ${normalizeWords(quote).slice(-3).join(' ')} `;
+  const start = Math.max(0, first.start - 0.4);
+  let end = first.end;
+  for (let next = index; next < segments.length; next += 1) {
+    const segment = segments[next] as TranscriptSegment;
+    if (segment.end - start > 40) break;
+    end = segment.end;
+    if (` ${normalizeWords(segment.text).join(' ')} `.includes(tail)) break;
+  }
+  end = Math.min(mediaDuration > 0 ? mediaDuration : end + 0.6, end + 0.6);
+  if (end - start < 1) return undefined;
+  const audio = path.join(workDir, `quote-${Math.round(start * 1000)}.mp3`);
+  await mkdir(workDir, { recursive: true });
+  await runFfmpeg(['-ss', start.toFixed(2), '-t', (end - start).toFixed(2), '-i', project.sourceFile, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', audio]);
+  const transcribed = await transcribeWords(audio).catch(() => undefined);
+  const timed = transcribed?.length ? transcribed : estimateWords(segments, { start, end });
+  await rm(audio, { force: true });
+  const target = normalizeWords(quote);
+  const spoken = timed.map((word) => normalizeWords(word.word).join(' '));
+  const probe = target.slice(0, Math.min(3, target.length));
+  let from = -1;
+  for (let i = 0; i + probe.length <= spoken.length && from < 0; i += 1) {
+    if (probe.every((word, k) => spoken[i + k] === word)) from = i;
+  }
+  if (from < 0) return { start, end, words: timed };
+  const to = Math.min(timed.length - 1, from + target.length - 1);
+  const firstWord = timed[from] as TimedWord;
+  const lastWord = timed[to] as TimedWord;
+  const quoteStart = start + Math.max(0, firstWord.start - 0.15);
+  const quoteEnd = Math.min(end, start + lastWord.end + 0.35);
+  return {
+    start: quoteStart,
+    end: quoteEnd,
+    words: timed.slice(from, to + 1).map((word) => ({ ...word, start: start + word.start - quoteStart, end: start + word.end - quoteStart })),
+  };
+}
+
 /** Splits timed words into short caption lines that read comfortably on a phone. */
 export function chunkCaptions(words: TimedWord[], clipDuration: number): Caption[] {
   const captions: Caption[] = [];

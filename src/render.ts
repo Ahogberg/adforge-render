@@ -11,6 +11,7 @@ import { renderMotionClips } from './motion.js';
 import { buildPublishingPlan, planStart, publishingPlanIcs, publishingPlanMarkdown, type PlanItem } from './plan.js';
 import { renderSocialAssets } from './social.js';
 import { renderSpeakerClips } from './speaker-clips.js';
+import { renderTrailer } from './trailer.js';
 import { effectiveLayout, type CampaignBundle, type CampaignSection, type Project, type ProjectArtifacts, type SectionLayout } from './types.js';
 
 export interface RenderOptions {
@@ -102,6 +103,14 @@ async function renderInto(project: Project, directory: string, stage: (message: 
         notes.push(...speaker.notes);
       } catch (error) {
         notes.push(`Clips from the recording could not be rendered: ${messageOf(error)}`);
+      }
+      await stage('Cutting the episode trailer');
+      try {
+        const trailer = await renderTrailer(browser, project, design, artifacts, directory);
+        if (trailer.trailer) artifacts.trailer = trailer.trailer;
+        notes.push(...trailer.notes);
+      } catch (error) {
+        notes.push(`Episode trailer could not be rendered: ${messageOf(error)}`);
       }
     }
     await stage('Writing the editorial brief and publishing plan');
