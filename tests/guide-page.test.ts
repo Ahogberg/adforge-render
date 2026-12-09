@@ -73,3 +73,25 @@ describe('designed emails', () => {
     expect(second).toContain('Part 2 of 3');
   });
 });
+
+describe('client leads', () => {
+  it('exports sign-ups as CSV and neutralises spreadsheet formulas', async () => {
+    const { leadsCsv } = await import('../src/review.js');
+    const csv = leadsCsv(project('f', { leads: [
+      { firstName: 'Ada', email: 'ada@example.com', at: '2026-12-09T10:00:00.000Z' },
+      { firstName: '=HYPERLINK("x")', email: 'b@example.com', at: '2026-12-09T11:00:00.000Z' },
+    ] }));
+    expect(csv.split('\n')[0]).toBe('signed_up_at,first_name,email');
+    expect(csv).toContain('2026-12-09T10:00:00.000Z,Ada,ada@example.com');
+    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
+  });
+
+  it('shows the readers on the paid review page only', async () => {
+    const { renderReviewPage } = await import('../src/review.js');
+    const leads = [{ firstName: 'Ada', email: 'ada@example.com', at: '2026-12-09T10:00:00.000Z' }];
+    const artifacts = { pdf: '/x/guide.pdf', landingPage: '/x/landing-page.html', deliveryZip: '/x/z.zip' };
+    const base = { bundle, quality: { score: 100, checks: [], blockers: [] } as never, artifacts, guideSlug: 'willow', leads };
+    expect(renderReviewPage(project('g', { ...base, paidAt: '2026-12-09T09:00:00.000Z' }))).toContain('ada@example.com');
+    expect(renderReviewPage(project('g', base))).not.toContain('ada@example.com');
+  });
+});

@@ -18,7 +18,7 @@ import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
 import { renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
-import { CLIENT_REVISION_ROUNDS, renderReviewPage, reviewAssetFiles } from './review.js';
+import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, reviewAssetFiles } from './review.js';
 import { ProjectStore } from './store.js';
 import { createCheckout, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
 import { clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
@@ -110,6 +110,13 @@ export async function createApp() {
     response.type('html').send(renderReviewPage(project));
   }));
 
+  app.get('/review/:token/leads.csv', asyncHandler(async (request, response) => {
+    const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
+    if (!project?.paidAt) return response.status(404).send('Not found');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Robots-Tag', 'noindex');
+    response.attachment(`${project.guideSlug ?? 'guide'}-sign-ups.csv`).type('text/csv').send(leadsCsv(project));
+  }));
   app.get('/review/:token/assets/:name', asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
     const file = reviewAssetFiles(project?.artifacts, Boolean(project?.paidAt)).find((candidate) => path.basename(candidate) === request.params.name);
