@@ -110,7 +110,7 @@ export async function createApp() {
       return response.send(successPage('Campaign approved', 'The final delivery is locked. Afterword has been notified.'));
     }
     const revisionsUsed = project.revisionCount ?? 0;
-    if (revisionsUsed >= CLIENT_REVISION_ROUNDS) return response.status(409).send(successPage('Revision round used', 'This month includes one consolidated revision. Approve the campaign, or reply to our email if a factual error remains.'));
+    if (revisionsUsed >= CLIENT_REVISION_ROUNDS) return response.status(409).send(successPage('Revision rounds used', 'This campaign has used its revision rounds. Approve the campaign, or reply to our email if a factual error remains.'));
     const note = String(request.body.note || '').trim();
     if (note.length < 3) return response.status(400).send('Please include the requested changes.');
     await store.update(project.id, { status: 'revision', progress: 10, revisionNote: note, revisionCount: revisionsUsed + 1 }, { type: 'note', message: 'Client submitted consolidated revision notes' });

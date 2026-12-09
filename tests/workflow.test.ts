@@ -74,7 +74,7 @@ describe('client review', () => {
     expect(html).toContain('Email subject 2');
     expect(html).toContain('Landing headline copy');
     expect(html).not.toContain('Quality score');
-    expect(html).toContain('Request one revision');
+    expect(html).toContain('Request changes');
   });
 
   it('is view-only until paid: guide as page images, no PDFs, then unlocks downloads', async () => {
@@ -143,11 +143,12 @@ describe('client review', () => {
     await request(app).get(`${review}/assets/editorial-brief-and-plan.pdf`).expect(200);
   });
 
-  it('enforces the single consolidated revision round', async () => {
-    const project = await projectInReview(1);
-    await request(app).post(`/api/review/${project.reviewToken}`).type('form').send({ decision: 'revise', note: 'Change everything again' }).expect(409);
+  it('allows unlimited revision rounds', async () => {
+    const project = await projectInReview(3);
     const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
-    expect(html).not.toContain('Request one revision');
+    expect(html).toContain('Request changes');
+    // Past the old single round the request is no longer refused (409); an empty note is still rejected (400), so nothing is queued here.
+    await request(app).post(`/api/review/${project.reviewToken}`).type('form').send({ decision: 'revise', note: '' }).expect(400);
     expect((await projects.get(project.id))?.status).toBe('client-review');
   });
 

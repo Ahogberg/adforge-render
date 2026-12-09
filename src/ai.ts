@@ -336,7 +336,7 @@ export async function generateProspectPreview(
   const response = await client.responses.create({
     model: config.contentModel,
     store: false,
-    instructions: `You are the research editor for Afterword, a productized B2B content service. Qualify one company and create a highly specific campaign preview from supplied evidence only. The ideal customer is an English-speaking boutique consultancy, training firm, or expert-led professional-services company with a high-value offer and useful long-form source material. Never invent revenue, team size, customers, outcomes, quotes, or facts. Do not flatter. Reject weak fits. The outreach email must be plain text, under 120 words, mention the exact source title naturally, explain one observed content opportunity, link conceptually to the preview, state the $1,500/month price, and end with a low-friction asynchronous question. Do not request a meeting.`,
+    instructions: `You are the research editor for Afterword, a productized B2B content service. Qualify one company and create a highly specific campaign preview from supplied evidence only. The ideal customer is an English-speaking boutique consultancy, training firm, or expert-led professional-services company with a high-value offer and useful long-form source material. Never invent revenue, team size, customers, outcomes, quotes, or facts. Do not flatter. Reject weak fits. The outreach email must be plain text, under 120 words, mention the exact source title naturally, explain one observed content opportunity, link conceptually to the preview, and end with a low-friction asynchronous question. When the email mentions the offer, describe it as: every episode they release becomes a finished campaign, one request at a time, delivered within 72 hours, unlimited revisions, $1,500/month, cancel anytime, starting with a $500 pilot built from this episode. Never describe it as one piece or one campaign per month. Do not request a meeting.`,
     input: `COMPANY\n${input.companyName}\nWebsite: ${input.website}\nContact: ${input.contactName || 'Unknown'}${input.role ? `, ${input.role}` : ''}\nCountry: ${input.country || 'Unknown'}\nOffer hint: ${input.offerHint || 'Infer cautiously from supplied website signals'}\nNotes: ${input.notes || 'None'}\n\nPUBLIC SOURCE\nTitle: ${input.sourceTitle}\nURL: ${input.sourceUrl}\nOperator-supplied summary/excerpt:\n${input.sourceSummary}\n\nWEBSITE SIGNALS\nTitle: ${brand.title}\nDescription: ${brand.description}\nVisible copy excerpt: ${brand.voiceSample.slice(0, 8_000)}`,
     text: { format: { type: 'json_schema', name: 'adforge_prospect_preview', strict: true, schema: prospectJsonSchema } },
   });
@@ -522,7 +522,7 @@ function createDemoProspectPreview(
       campaignAngle: `Turn the central idea in “${input.sourceTitle}” into a practical decision framework.`,
       guideTitle: `The Practical Guide to ${titleCase(topicFrom(input.sourceTitle))}`,
       guideSubtitle: `A focused field guide developed from ${input.companyName}'s original expertise`,
-      whyNow: `${input.companyName} already has the raw material. The opportunity is to give one strong idea a clearer argument, premium presentation, and a month of coordinated distribution.`,
+      whyNow: `${input.companyName} already has the raw material. The opportunity is to give one strong idea a clearer argument, premium presentation, and coordinated distribution, and to do the same with every episode that follows.`,
       sourceMoment: sourceIdea,
       articleAngles: [
         `The hidden constraint behind ${topicFrom(input.sourceTitle)}`,
@@ -535,7 +535,7 @@ function createDemoProspectPreview(
         `The strongest idea in “${input.sourceTitle}” deserves more than one publication day.`,
       ],
       outreachSubject: `A campaign hidden inside ${input.sourceTitle}`,
-      outreachBody: `Hi${contact},\n\nI reviewed “${input.sourceTitle}”. Its strongest campaign opening is the argument that ${lowerFirst(sourceIdea)}.\n\nI mapped that idea into a practical guide, eight LinkedIn posts, three emails, and landing-page copy. The preview is below.\n\nAfterword produces the complete package within 48 hours for $1,500/month, asynchronously.\n\nWorth turning this source into the full campaign?`,
+      outreachBody: `Hi${contact},\n\nI reviewed “${input.sourceTitle}”. Its strongest campaign opening is the argument that ${lowerFirst(sourceIdea)}.\n\nI mapped that idea into a practical guide, eight LinkedIn posts, three emails, and landing-page copy. The preview is below.\n\nEvery episode you release can become a campaign like this: one request at a time, delivered within 72 hours, unlimited revisions. $1,500/month, cancel anytime. You can start with this episode as a $500 pilot.\n\nWorth turning this source into the full campaign?`,
     },
   };
 }

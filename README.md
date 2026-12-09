@@ -1,8 +1,8 @@
 # Afterword Production Engine
 
-Afterword turns one expert recording into a reviewed monthly B2B content bundle: a premium guide, eight LinkedIn posts, three emails, and landing-page copy. The internal repository keeps its original `adforge-render` name; the customer-facing service is Afterword Monthly.
+Afterword turns every expert recording a client releases into a reviewed B2B campaign (one active request at a time, delivered within 72 hours, unlimited revisions, $1,500/month): a premium guide, eight LinkedIn posts, three emails, and landing-page copy. The internal repository keeps its original `adforge-render` name; the customer-facing service is Afterword Monthly.
 
-It also includes the acquisition layer: import source-qualified prospects, score the fit, generate a private Campaign Preview and meeting-free outreach, approve the exact message, and track the prospect through reply, qualification, and $1,500 MRR conversion.
+It also includes the acquisition layer: import source-qualified prospects, score the fit, generate a private Campaign Preview and meeting-free outreach, approve the exact message, and track the prospect through reply, $500 pilot, and $1,500/month membership conversion.
 
 ## What the client receives
 
@@ -56,7 +56,7 @@ For live projects, set `OPENAI_API_KEY`. The content and transcription model nam
 2. The in-process queue transcribes, extracts brand signals, writes, checks, and renders. If the quality gate fails (for example a quote that cannot be found in the transcript), the draft is rewritten once with the failed checks as editor notes before the project fails. Guide sections that overflow an A4 page continue on a new page.
    Writing runs in stages: extract ideas and verbatim quotes from the full transcript, choose one thesis and plan, write the guide, derive the LinkedIn posts, emails, and landing copy from the guide in the expert's first-person voice, then an editor pass. A failed quality gate triggers one targeted repair pass instead of a full rewrite.
 3. `GET /review/:token` gives the client a private review page showing the guide, all eight LinkedIn posts, the three emails, and the landing-page copy.
-4. Approval locks the delivery; the single consolidated revision re-enters the same controlled pipeline. Further revision requests and decisions outside `client-review` are refused. Approvals and revisions notify `ADFORGE_INTAKE_NOTIFY_TO`.
+4. Approval locks the delivery. Each revision request (one consolidated note per round) re-enters the same controlled pipeline. Revision rounds are unlimited by default, matching the membership offer; set `ADFORGE_CLIENT_REVISION_ROUNDS` to cap them. Decisions outside `client-review` are refused. Approvals and revisions notify `ADFORGE_INTAKE_NOTIFY_TO`.
 5. Operators download the finished ZIP from the dashboard or authenticated API.
 
 Authenticated operator routes require `x-adforge-key: <ADFORGE_OPERATOR_KEY>`.
