@@ -14,6 +14,8 @@ export const config = {
     .filter(Boolean),
   publicUrl: process.env.ADFORGE_PUBLIC_URL || 'http://localhost:3001',
   marketingUrl: process.env.ADFORGE_MARKETING_URL || 'https://afterwordmonthly.com',
+  /** Public base of the hosted guide pages; the site rewrites /g/* to this engine. */
+  guideBaseUrl: (process.env.ADFORGE_GUIDE_URL || `${process.env.ADFORGE_MARKETING_URL || 'https://afterwordmonthly.com'}/g`).replace(/\/$/, ''),
   openaiKey: process.env.OPENAI_API_KEY || '',
   contentModel: process.env.OPENAI_CONTENT_MODEL || 'gpt-5.6-luna',
   transcriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-transcribe-diarize',
@@ -36,6 +38,13 @@ export const config = {
   intakeFrom: process.env.ADFORGE_INTAKE_FROM || process.env.ADFORGE_OUTREACH_FROM || '',
   intakeReplyTo: process.env.ADFORGE_INTAKE_REPLY_TO || process.env.ADFORGE_OUTREACH_REPLY_TO || '',
   intakeNotifyTo: process.env.ADFORGE_INTAKE_NOTIFY_TO || '',
+  // Stripe Checkout for the $500 pilot and the $1,500/month membership. Payments are off until all are set.
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
+  stripePilotPrice: process.env.STRIPE_PRICE_PILOT || '',
+  stripeMembershipPrice: process.env.STRIPE_PRICE_MEMBERSHIP || '',
+  /** Optional coupon that credits the pilot against the first membership month. */
+  stripePilotCreditCoupon: process.env.STRIPE_PILOT_CREDIT_COUPON || '',
 };
 
 if (process.env.NODE_ENV === 'production' && config.operatorKey === 'local-adforge-demo') {

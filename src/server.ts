@@ -11,14 +11,16 @@ import { closeBrowser } from './brand.js';
 import { ClientStore } from './client-store.js';
 import { rememberApproval, rememberRevision } from './memory.js';
 import { config } from './config.js';
+import { guidePageAsset, guidePageLive, guidePdfName, parseLead, thanksPage } from './guide-page.js';
 import { notifyOperator, sendApplicationEmails } from './notifications.js';
 import { assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
 import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
 import { renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
-import { CLIENT_REVISION_ROUNDS, renderReviewPage, reviewAssetFiles } from './review.js';
+import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, reviewAssetFiles } from './review.js';
 import { ProjectStore } from './store.js';
+import { createCheckout, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
 import { clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
@@ -48,6 +50,26 @@ export async function createApp() {
   app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: false }));
   app.use(cors({ origin: (origin, callback) => callback(null, !origin || config.allowedOrigins.includes(origin)) }));
+  // Stripe signs the raw body, so the webhook is parsed before the JSON middleware.
+  app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), asyncHandler(async (request, response) => {
+    let event;
+    try {
+      event = verifyStripeEvent(request.body as Buffer, request.header('stripe-signature'));
+    } catch (error) {
+      return response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid webhook' });
+    }
+    const projectId = projectIdOf(event);
+    const project = projectId ? await store.get(projectId) : undefined;
+    if (!project) return response.json({ received: true });
+    const update = paymentUpdate(event, project);
+    if (!update) return response.json({ received: true });
+    const updated = await store.update(project.id, update.patch, { type: 'note', message: update.message });
+    if (updated.prospectId && update.patch.membershipStartedAt) {
+      await prospectStore.update(updated.prospectId, { status: 'won', conversionValue: 1500 }, { type: 'conversion', message: 'Started the $1,500/month membership' }).catch(() => undefined);
+    }
+    alertOperator(`${update.message} · ${project.intake.companyName}`, [update.message, `Dashboard: ${config.publicUrl}/`], `afterword-stripe-${event.id}`);
+    response.json({ received: true });
+  }));
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: false, limit: '64kb' }));
   app.use(express.static(path.resolve(process.cwd(), 'public')));
@@ -88,6 +110,13 @@ export async function createApp() {
     response.type('html').send(renderReviewPage(project));
   }));
 
+  app.get('/review/:token/leads.csv', asyncHandler(async (request, response) => {
+    const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
+    if (!project?.paidAt) return response.status(404).send('Not found');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Robots-Tag', 'noindex');
+    response.attachment(`${project.guideSlug ?? 'guide'}-sign-ups.csv`).type('text/csv').send(leadsCsv(project));
+  }));
   app.get('/review/:token/assets/:name', asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
     const file = reviewAssetFiles(project?.artifacts, Boolean(project?.paidAt)).find((candidate) => path.basename(candidate) === request.params.name);
@@ -95,6 +124,64 @@ export async function createApp() {
     response.setHeader('Cache-Control', 'private, max-age=300');
     response.setHeader('X-Robots-Tag', 'noindex');
     response.sendFile(file);
+  }));
+  // Hosted guide page (afterwordmonthly.com/g/{firm} is rewritten here). Live once the client has paid.
+  const guideProject = async (slug: string) => {
+    const project = (await store.list()).find((item) => item.guideSlug === slug);
+    return guidePageLive(project) ? project : undefined;
+  };
+  const publicHeaders = (response: Response) => {
+    response.setHeader('Cache-Control', 'public, max-age=300');
+    response.setHeader('X-Robots-Tag', 'noindex');
+  };
+  app.get('/g/:slug', asyncHandler(async (request, response) => {
+    const project = await guideProject(String(request.params.slug));
+    if (!project) return response.status(404).send('This guide is not available.');
+    publicHeaders(response);
+    response.type('html').sendFile(project.artifacts.landingPage);
+  }));
+  app.get('/g/:slug/mockups/:name', asyncHandler(async (request, response) => {
+    const project = await guideProject(String(request.params.slug));
+    const file = project && guidePageAsset(project.artifacts, String(request.params.name));
+    if (!file) return response.status(404).send('Not found');
+    publicHeaders(response);
+    response.sendFile(file);
+  }));
+  app.get('/g/:slug/guide.pdf', asyncHandler(async (request, response) => {
+    const project = await guideProject(String(request.params.slug));
+    if (!project) return response.status(404).send('Not found');
+    publicHeaders(response);
+    response.download(project.artifacts.pdf, guidePdfName(project));
+  }));
+  app.post('/g/:slug/lead', intakeLimiter, express.urlencoded({ extended: false, limit: '8kb' }), asyncHandler(async (request, response) => {
+    const project = await guideProject(String(request.params.slug));
+    if (!project) return response.status(404).send('This guide is not available.');
+    const lead = parseLead(request.body);
+    if (!lead) return response.status(400).send(successPage('Check your details', 'Please go back and enter your first name and a valid email address.'));
+    if ('spam' in lead) return response.type('html').send(thanksPage(project, 'there'));
+    const known = project.leads?.some((item) => item.email === lead.email);
+    if (!known) {
+      await store.update(project.id, { leads: [...(project.leads ?? []), { ...lead, at: new Date().toISOString() }] });
+      void notifyOperator(`New guide sign-up · ${project.intake.companyName}`, [
+        `${lead.firstName} <${lead.email}> downloaded "${project.bundle?.title ?? 'the guide'}".`,
+        `Total sign-ups: ${(project.leads?.length ?? 0) + 1}`,
+      ], `afterword-lead-${project.id}-${lead.email}`).catch((error: unknown) => console.error('Lead notification failed:', error));
+    }
+    response.type('html').send(thanksPage(project, lead.firstName));
+  }));
+  // Sends the client to Stripe Checkout for the pilot or the membership. Safe to link from an email.
+  app.get('/pay/:token', intakeLimiter, asyncHandler(async (request, response) => {
+    const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
+    if (!project) return response.status(404).send('Not found');
+    const plan: Plan = request.query.plan === 'membership' ? 'membership' : 'pilot';
+    if (plan === 'pilot' && project.paidAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
+    if (plan === 'membership' && project.membershipStartedAt && !project.membershipEndedAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
+    try {
+      response.redirect(303, await createCheckout(project, plan));
+    } catch (error) {
+      console.error(error);
+      response.status(503).send(successPage('Payment is not available right now', 'Please reply to our email and we will send you a payment link.'));
+    }
   }));
   app.post('/api/review/:token', intakeLimiter, asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
@@ -110,7 +197,7 @@ export async function createApp() {
       return response.send(successPage('Campaign approved', 'The final delivery is locked. Afterword has been notified.'));
     }
     const revisionsUsed = project.revisionCount ?? 0;
-    if (revisionsUsed >= CLIENT_REVISION_ROUNDS) return response.status(409).send(successPage('Revision round used', 'This month includes one consolidated revision. Approve the campaign, or reply to our email if a factual error remains.'));
+    if (revisionsUsed >= CLIENT_REVISION_ROUNDS) return response.status(409).send(successPage('Revision rounds used', 'This campaign has used its revision rounds. Approve the campaign, or reply to our email if a factual error remains.'));
     const note = String(request.body.note || '').trim();
     if (note.length < 3) return response.status(400).send('Please include the requested changes.');
     await store.update(project.id, { status: 'revision', progress: 10, revisionNote: note, revisionCount: revisionsUsed + 1 }, { type: 'note', message: 'Client submitted consolidated revision notes' });

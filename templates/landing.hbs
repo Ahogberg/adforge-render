@@ -31,6 +31,8 @@ h1{font-size:clamp(42px,5.4vw,72px);line-height:1.03;margin:20px 0 22px}
 .form p{margin:8px 0 18px;color:var(--muted);font-size:15px;line-height:1.55}
 .input{display:block;width:100%;padding:14px 15px;margin-top:10px;border:1px solid var(--rule);border-radius:6px;background:var(--paper);font:inherit;font-size:15px}
 .button{width:100%;margin-top:14px;padding:16px;border:0;border-radius:6px;background:var(--accent);color:var(--on-accent);font:inherit;font-size:16px;font-weight:650;cursor:pointer}
+.shot{margin:0;border-radius:8px;overflow:hidden;box-shadow:0 30px 70px rgba(20,20,20,.14)}.shot img{display:block;width:100%;height:auto;transform:scale(1.4);transform-origin:50% 47%}
+.fine{display:block;margin-top:12px;color:var(--muted);font-size:12px;text-align:center}
 .contents{max-width:1180px;margin:auto;padding:0 28px 96px}
 .contents h2{font-size:15px;font-family:var(--font-text);font-weight:650;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);padding-bottom:14px;border-bottom:1px solid var(--ink)}
 .contents ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
@@ -50,8 +52,8 @@ h1{font-size:clamp(42px,5.4vw,72px);line-height:1.03;margin:20px 0 22px}
       <ul class="bullets">{{#each bundle.landingPage.bullets}}<li>{{this}}</li>{{/each}}</ul>
     </div>
     <div class="side">
-      <div class="guide"><small>Field guide</small><h3>{{bundle.title}}</h3><p>{{bundle.subtitle}}</p><div class="wave">{{{wave}}}</div></div>
-      <form class="form" onsubmit="return false"><h2>{{bundle.landingPage.formHeading}}</h2><p>Enter your details and we will email you the guide.</p><input class="input" aria-label="First name" placeholder="First name"><input class="input" type="email" aria-label="Work email" placeholder="Work email"><button class="button">{{bundle.landingPage.buttonLabel}}</button></form>
+      {{#if heroImage}}<figure class="shot"><img src="{{heroImage}}" alt="{{bundle.title}}, the printed field guide" width="1600" height="1000"></figure>{{else}}<div class="guide"><small>Field guide</small><h3>{{bundle.title}}</h3><p>{{bundle.subtitle}}</p><div class="wave">{{{wave}}}</div></div>{{/if}}
+      <form class="form" method="post"{{#if formAction}} action="{{formAction}}"{{else}} onsubmit="return false"{{/if}}><h2>{{bundle.landingPage.formHeading}}</h2><p>Enter your details and the guide opens right away.</p><input class="input" name="firstName" autocomplete="given-name" required maxlength="80" aria-label="First name" placeholder="First name"><input class="input" name="email" type="email" autocomplete="email" required maxlength="200" aria-label="Work email" placeholder="Work email"><input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><button class="button">{{bundle.landingPage.buttonLabel}}</button><small class="fine">No spam. Unsubscribe any time.</small></form>
     </div>
   </section>
   <section class="contents"><h2>Inside the guide</h2><ol>{{#each sectionTitles}}<li><span>{{inc @index}}</span>{{this}}</li>{{/each}}</ol></section>

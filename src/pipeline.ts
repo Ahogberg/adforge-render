@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { demoSourceTranscript, generateCampaign, repairCampaign, transcribeFile, type CampaignContext } from './ai.js';
 import { ClientStore } from './client-store.js';
 import { inspectCampaign } from './quality.js';
+import { uniqueGuideSlug } from './guide-page.js';
 import { renderArtifacts } from './render.js';
 import { ProjectStore } from './store.js';
 import type { BrandProfile, Project, ProjectArtifacts, QualityReport } from './types.js';
@@ -94,6 +95,7 @@ export class ProductionPipeline {
       project = await this.store.update(projectId, { quality });
 
       await this.store.setStatus(projectId, 'rendering', 84, 'Rendering the guide, LinkedIn visuals, and clips');
+      if (!project.guideSlug) project = await this.store.update(projectId, { guideSlug: uniqueGuideSlug(project, await this.store.list()) });
       const artifacts = await renderArtifacts(project, { onStage: (message) => this.store.update(projectId, {}, { type: 'status', message }) });
       if (artifacts.notes?.length) await this.store.update(projectId, {}, { type: 'note', message: `Rendering notes: ${artifacts.notes.join(' ')}` });
       await this.store.update(projectId, { artifacts, status: 'client-review', progress: 100, error: undefined }, { type: 'status', message: `Campaign ready for one consolidated review (${describeArtifacts(artifacts)})` });
@@ -130,6 +132,7 @@ function describeArtifacts(artifacts: ProjectArtifacts): string {
   if (artifacts.carouselSlides?.length) parts.push(`${artifacts.carouselSlides.length}-slide carousel`);
   if (artifacts.postCards?.length) parts.push(`${artifacts.postCards.length} post visuals`);
   if (artifacts.motionClips?.length) parts.push(`${artifacts.motionClips.length} motion clip${artifacts.motionClips.length === 1 ? '' : 's'}`);
+  if (artifacts.trailer) parts.push(`a ${Math.round(artifacts.trailer.durationSeconds)} s episode trailer`);
   if (artifacts.speakerClips?.length) parts.push(`${artifacts.speakerClips.length} clip${artifacts.speakerClips.length === 1 ? '' : 's'} from the recording`);
   return parts.join(', ');
 }

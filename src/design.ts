@@ -403,3 +403,23 @@ export function displayQuote(quote: string): string {
   if (!/[.!?…]$/.test(text)) text = `${text}…`;
   return text;
 }
+
+/** "19 of those 31" -> { of: 19, total: 31 } when the figure is small enough to draw as units. */
+export function unitRatio(value: string, maxTotal = 60): { of: number; total: number } | undefined {
+  const match = value.match(/^\s*(\d+)\s+(?:of|out of|in)\s+(?:(?:the|those|these|our|all)\s+)?(\d+)\b/i);
+  if (!match) return undefined;
+  const of = Number(match[1]);
+  const total = Number(match[2]);
+  return total >= 2 && total <= maxTotal && of <= total ? { of, total } : undefined;
+}
+
+/** Lower-case words only, so a hook can be matched against the transcript regardless of punctuation. */
+export function normalizeWords(value: string): string {
+  return value.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9'%$ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** True when the text appears word for word in the transcript; only then may it be set in quotation marks. */
+export function isVerbatim(text: string, transcript: string): boolean {
+  const needle = normalizeWords(text);
+  return needle.split(' ').length >= 4 && normalizeWords(transcript).includes(needle);
+}

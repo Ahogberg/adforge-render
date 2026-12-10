@@ -6,11 +6,14 @@ import archiver from 'archiver';
 import Handlebars from 'handlebars';
 import { chromium, type Browser } from 'playwright';
 import { config } from './config.js';
-import { designSystemFor, displayDomain, displayQuote, waveformSvg, type DesignSystem } from './design.js';
+import { designSystemFor, displayDomain, displayQuote, unitRatio, waveformSvg, type DesignSystem } from './design.js';
+import { renderEmails } from './emails.js';
+import { renderMockups } from './mockups.js';
 import { renderMotionClips } from './motion.js';
 import { buildPublishingPlan, planStart, publishingPlanIcs, publishingPlanMarkdown, type PlanItem } from './plan.js';
 import { renderSocialAssets } from './social.js';
 import { renderSpeakerClips } from './speaker-clips.js';
+import { renderTrailer } from './trailer.js';
 import { effectiveLayout, type CampaignBundle, type CampaignSection, type Project, type ProjectArtifacts, type SectionLayout } from './types.js';
 
 export interface RenderOptions {
@@ -61,12 +64,10 @@ async function renderInto(project: Project, directory: string, stage: (message: 
   const notes: string[] = [];
 
   const ebookHtml = normalizeTypography(await renderTemplate('ebook.hbs', guideView(project, bundle, design)));
-  const landingHtml = normalizeTypography(await renderTemplate('landing.hbs', landingView(project, bundle, design)));
   const pdfPath = path.join(directory, 'premium-guide.pdf');
   const landingPath = path.join(directory, 'landing-page.html');
   await Promise.all([
     writeFile(path.join(directory, 'premium-guide.html'), ebookHtml, 'utf8'),
-    writeFile(landingPath, landingHtml, 'utf8'),
     writeFile(path.join(directory, 'campaign.json'), JSON.stringify(bundle, null, 2), 'utf8'),
     writeFile(path.join(directory, 'linkedin-posts.md'), bundle.linkedinPosts.map((post, index) => `# Post ${index + 1}\n\n${post.hook}\n\n${post.body}\n\n${post.cta}`).join('\n\n---\n\n'), 'utf8'),
     writeFile(path.join(directory, 'email-sequence.md'), bundle.emails.map((email, index) => `# Email ${index + 1}: ${email.subject}\n\n**Preview:** ${email.preview}\n\n${email.body}\n\n**CTA:** ${email.cta}`).join('\n\n---\n\n'), 'utf8'),
@@ -78,6 +79,31 @@ async function renderInto(project: Project, directory: string, stage: (message: 
   try {
     await stage('Rendering the premium guide');
     artifacts.guidePages = await renderGuidePdf(browser, ebookHtml, pdfPath, path.join(directory, 'review-pages'));
+
+    await stage('Photographing the guide and designing the emails');
+    try {
+      artifacts.mockups = await renderMockups(browser, design, artifacts, directory);
+    } catch (error) {
+      notes.push(`Guide mockups could not be rendered: ${messageOf(error)}`);
+    }
+    const guideUrl = project.guideSlug ? `${config.guideBaseUrl}/${project.guideSlug}` : config.marketingUrl;
+    try {
+      const emails = await renderEmails(browser, design, bundle, {
+        company: project.intake.companyName,
+        guideUrl,
+        spreadUrl: artifacts.mockups && project.guideSlug ? `${guideUrl}/mockups/${path.basename(artifacts.mockups.spread)}` : undefined,
+        spreadFile: artifacts.mockups?.spread,
+      }, directory);
+      artifacts.emailHtml = emails.html;
+      artifacts.emailPreviews = emails.previews;
+    } catch (error) {
+      notes.push(`Designed emails could not be rendered: ${messageOf(error)}`);
+    }
+    const landingHtml = normalizeTypography(await renderTemplate('landing.hbs', landingView(project, bundle, design, {
+      heroImage: artifacts.mockups && project.guideSlug ? `${guideUrl}/mockups/${path.basename(artifacts.mockups.book)}` : undefined,
+      formAction: project.guideSlug ? `${guideUrl}/lead` : undefined,
+    })));
+    await writeFile(landingPath, landingHtml, 'utf8');
 
     await stage('Rendering the LinkedIn carousel and post visuals');
     try {
@@ -102,6 +128,14 @@ async function renderInto(project: Project, directory: string, stage: (message: 
         notes.push(...speaker.notes);
       } catch (error) {
         notes.push(`Clips from the recording could not be rendered: ${messageOf(error)}`);
+      }
+      await stage('Cutting the episode trailer');
+      try {
+        const trailer = await renderTrailer(browser, project, design, artifacts, directory);
+        if (trailer.trailer) artifacts.trailer = trailer.trailer;
+        notes.push(...trailer.notes);
+      } catch (error) {
+        notes.push(`Episode trailer could not be rendered: ${messageOf(error)}`);
       }
     }
     await stage('Writing the editorial brief and publishing plan');
@@ -230,7 +264,7 @@ function sectionView(section: CampaignSection, index: number) {
     restParagraphs: hasFeature ? section.body.slice(1) : [],
     pullQuote: section.pullQuote ? displayQuote(section.pullQuote) : undefined,
     sourceTimestamp: section.sourceTimestamp,
-    stat: section.stat ? { ...section.stat, size: statSize(section.stat.value) } : undefined,
+    stat: section.stat ? { ...section.stat, size: statSize(section.stat.value), units: statUnits(section.stat.value) } : undefined,
     framework: section.framework ? {
       name: section.framework.name,
       isSequence: section.framework.kind === 'sequence',
@@ -241,8 +275,9 @@ function sectionView(section: CampaignSection, index: number) {
   };
 }
 
-function landingView(project: Project, bundle: CampaignBundle, design: DesignSystem) {
+function landingView(project: Project, bundle: CampaignBundle, design: DesignSystem, hosted: { heroImage?: string; formAction?: string } = {}) {
   return {
+    ...hosted,
     project,
     bundle,
     design,
@@ -251,6 +286,12 @@ function landingView(project: Project, bundle: CampaignBundle, design: DesignSys
     wave: waveformSvg(bundle.title, { width: 600, height: 80, bars: 72, color: design.palette.accentOnDark, opacity: 0.9 }),
     sectionTitles: bundle.sections.map((section) => section.title),
   };
+}
+
+/** One dot per unit for a small ratio ("19 of 31"), the counted ones filled. */
+function statUnits(value: string): { on: boolean }[] | undefined {
+  const ratio = unitRatio(value);
+  return ratio ? Array.from({ length: ratio.total }, (_, index) => ({ on: index < ratio.of })) : undefined;
 }
 
 function statSize(value: string): number {

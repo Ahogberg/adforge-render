@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Browser } from 'playwright';
 import { transcribeWords, type TimedWord } from './ai.js';
 import { displayQuote, escapeHtml, type DesignSystem } from './design.js';
-import { ffmpegAvailable, probeUpload, runFfmpeg } from './media.js';
+import { ffmpegAvailable, probeUpload, runFfmpeg, verticalVersion } from './media.js';
 import { parseTimestamp, parseTranscriptSegments, type TranscriptSegment } from './quality.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import type { CampaignBundle, Project, VideoArtifact } from './types.js';
@@ -91,6 +91,56 @@ function expandWindow(segments: TranscriptSegment[], index: number, quote: strin
   }
   end = Math.min(mediaDuration > 0 ? mediaDuration : end, end + 0.4);
   return end - start >= 6 ? { start, end } : undefined;
+}
+
+/** The exact moment a verified quote is spoken, with its words timed from the start of that moment. */
+export interface SpokenQuote { start: number; end: number; words: TimedWord[] }
+
+/**
+ * Finds where a quote is said in the uploaded recording, down to the word when word timings are
+ * available (estimated from the transcript otherwise), so the voice can be laid under its animation.
+ */
+export async function locateSpokenQuote(project: Project, quote: string, timestamp: string | undefined, mediaDuration: number, workDir: string): Promise<SpokenQuote | undefined> {
+  if (!project.sourceFile) return undefined;
+  const segments = parseTranscriptSegments(project.transcript);
+  const index = locateQuote(segments, quote, timestamp);
+  const first = segments[index];
+  if (!first) return undefined;
+  const tail = ` ${normalizeWords(quote).slice(-3).join(' ')} `;
+  const start = Math.max(0, first.start - 0.4);
+  let end = first.end;
+  for (let next = index; next < segments.length; next += 1) {
+    const segment = segments[next] as TranscriptSegment;
+    if (segment.end - start > 40) break;
+    end = segment.end;
+    if (` ${normalizeWords(segment.text).join(' ')} `.includes(tail)) break;
+  }
+  end = Math.min(mediaDuration > 0 ? mediaDuration : end + 0.6, end + 0.6);
+  if (end - start < 1) return undefined;
+  const audio = path.join(workDir, `quote-${Math.round(start * 1000)}.mp3`);
+  await mkdir(workDir, { recursive: true });
+  await runFfmpeg(['-ss', start.toFixed(2), '-t', (end - start).toFixed(2), '-i', project.sourceFile, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', audio]);
+  const transcribed = await transcribeWords(audio).catch(() => undefined);
+  const timed = transcribed?.length ? transcribed : estimateWords(segments, { start, end });
+  await rm(audio, { force: true });
+  const target = normalizeWords(quote);
+  const spoken = timed.map((word) => normalizeWords(word.word).join(' '));
+  const probe = target.slice(0, Math.min(3, target.length));
+  let from = -1;
+  for (let i = 0; i + probe.length <= spoken.length && from < 0; i += 1) {
+    if (probe.every((word, k) => spoken[i + k] === word)) from = i;
+  }
+  if (from < 0) return { start, end, words: timed };
+  const to = Math.min(timed.length - 1, from + target.length - 1);
+  const firstWord = timed[from] as TimedWord;
+  const lastWord = timed[to] as TimedWord;
+  const quoteStart = start + Math.max(0, firstWord.start - 0.15);
+  const quoteEnd = Math.min(end, start + lastWord.end + 0.35);
+  return {
+    start: quoteStart,
+    end: quoteEnd,
+    words: timed.slice(from, to + 1).map((word) => ({ ...word, start: start + word.start - quoteStart, end: start + word.end - quoteStart })),
+  };
 }
 
 /** Splits timed words into short caption lines that read comfortably on a phone. */
@@ -197,7 +247,9 @@ export async function renderSpeakerClips(browser: Browser, project: Project, des
         await rename(partial, file);
         const poster = path.join(outDir, `${name}.poster.jpg`);
         await runFfmpeg(['-ss', Math.min(2, duration / 2).toFixed(2), '-i', file, '-frames:v', '1', '-q:v', '4', poster]);
-        clips.push({ file, poster, kind, title: window.headline, durationSeconds: Math.round(duration * 10) / 10, sourceStart: window.start, sourceEnd: window.end });
+        const vertical = path.join(outDir, `${name}-9x16.mp4`);
+        const verticalMade = await verticalVersion(file, vertical, design.palette.dark).then(() => true, (error: unknown) => { notes.push(`9:16 version of ${name} failed: ${error instanceof Error ? error.message : String(error)}`); return false; });
+        clips.push({ file, poster, kind, title: window.headline, durationSeconds: Math.round(duration * 10) / 10, sourceStart: window.start, sourceEnd: window.end, background: design.palette.dark, ...(verticalMade ? { vertical } : {}) });
       } catch (error) {
         await page.setViewportSize({ width: SOCIAL_WIDTH, height: SOCIAL_HEIGHT }).catch(() => undefined);
         notes.push(`Clip ${index + 1} from the recording could not be rendered: ${error instanceof Error ? error.message : String(error)}`);
@@ -257,7 +309,7 @@ async function composeClip(input: ComposeInput): Promise<void> {
 
 const FRAME_CSS = `
 .frame{position:relative;width:${SOCIAL_WIDTH}px;height:${SOCIAL_HEIGHT}px;background:var(--dark);color:var(--on-dark);overflow:hidden}
-.glow{position:absolute;inset:0;background:radial-gradient(900px 600px at 88% 4%,color-mix(in srgb,var(--accent-on-dark) 14%,transparent),transparent 62%)}
+.glow{position:absolute;inset:0;background:radial-gradient(900px 300px at 88% 24%,color-mix(in srgb,var(--accent-on-dark) 14%,transparent),transparent 62%)}
 .abs{position:absolute;left:96px;right:96px}
 .topbar{top:96px;display:flex;justify-content:space-between;color:var(--muted-on-dark)}
 .topbar b{color:var(--on-dark);font-weight:600}

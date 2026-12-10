@@ -16,6 +16,45 @@ export function ffmpegAvailable(): Promise<boolean> {
   return availability;
 }
 
+/** Loudness per video frame (0-1) for a passage of a recording, for drawing a waveform that moves with the voice. */
+export function audioEnvelope(file: string, start: number, duration: number, fps: number): Promise<number[]> {
+  const rate = 8000;
+  return new Promise((resolve, reject) => {
+    const child = spawn(config.ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-ss', start.toFixed(3), '-t', duration.toFixed(3), '-i', file, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error(`ffmpeg exited with ${code} while reading audio`));
+      const pcm = Buffer.concat(chunks);
+      const perFrame = Math.round(rate / fps);
+      const frames = Math.floor(pcm.length / 2 / perFrame);
+      const rms: number[] = [];
+      for (let frame = 0; frame < frames; frame += 1) {
+        let sum = 0;
+        for (let i = 0; i < perFrame; i += 1) { const v = pcm.readInt16LE((frame * perFrame + i) * 2) / 32768; sum += v * v; }
+        rms.push(Math.sqrt(sum / perFrame));
+      }
+      // Normalise to the 95th percentile so one loud plosive does not flatten the rest.
+      const sorted = rms.slice().sort((a, b) => a - b);
+      const peak = Math.max(1e-6, sorted[Math.floor(sorted.length * 0.95)] ?? 0);
+      resolve(rms.map((value) => Math.min(1, Math.sqrt(value / peak))));
+    });
+  });
+}
+
+export const VERTICAL_WIDTH = 1080;
+export const VERTICAL_HEIGHT = 1920;
+
+/**
+ * Extends a 4:5 clip to 9:16 in its own background colour. The 4:5 layout sits in the middle,
+ * which keeps every line inside the safe area that Reels, Shorts and TikTok leave free of buttons.
+ */
+export async function verticalVersion(input: string, output: string, background: string): Promise<void> {
+  const color = `0x${background.replace('#', '')}`;
+  await runFfmpeg(['-i', input, '-vf', `scale=${VERTICAL_WIDTH}:-2,pad=${VERTICAL_WIDTH}:${VERTICAL_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=${color},setsar=1`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', output]);
+}
+
 /** Runs ffmpeg and rejects with the tail of its log on failure. */
 export function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -35,14 +74,25 @@ export interface FrameEncoder {
 }
 
 /** Encodes a stream of JPEG frames into an H.264 MP4 that LinkedIn and every phone can play. */
-export function encodeJpegFrames(output: string, fps: number): FrameEncoder {
+/** A passage of a recording to lay under rendered frames, starting `delay` seconds into the video. */
+export interface SoundTrack { file: string; start: number; duration: number; delay: number }
+
+export function encodeJpegFrames(output: string, fps: number, sound?: SoundTrack): FrameEncoder {
+  const audioInput = sound
+    ? ['-ss', sound.start.toFixed(3), '-t', sound.duration.toFixed(3), '-i', sound.file]
+    // A silent audio track: some platforms treat video without audio as a GIF and will not autoplay it with sound controls.
+    : ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000'];
+  const delayMs = Math.round((sound?.delay ?? 0) * 1000);
+  const audioFilter = sound
+    ? ['-filter_complex', `[1:a]aformat=channel_layouts=stereo,aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.12,afade=t=out:st=${Math.max(0, sound.duration - 0.25).toFixed(2)}:d=0.25,adelay=${delayMs}|${delayMs},apad[a]`, '-map', '0:v', '-map', '[a]']
+    : [];
   const child = spawn(config.ffmpegPath, [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(fps), '-i', '-',
-    // A silent audio track: some platforms treat video without audio as a GIF and will not autoplay it with sound controls.
-    '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
+    ...audioInput,
+    ...audioFilter,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
-    '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart', output,
+    '-c:a', 'aac', '-b:a', sound ? '160k' : '96k', '-shortest', '-movflags', '+faststart', output,
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
   let log = '';
   let failed: Error | undefined;

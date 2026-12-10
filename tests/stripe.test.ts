@@ -1,0 +1,81 @@
+import { createHmac } from 'node:crypto';
+import request from 'supertest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { config } from '../src/config.js';
+import { createApp } from '../src/server.js';
+import { ProjectStore } from '../src/store.js';
+import { verifyStripeEvent } from '../src/stripe.js';
+import { intakeSchema, type CampaignBundle } from '../src/types.js';
+
+const SECRET = 'whsec_test';
+let app: Awaited<ReturnType<typeof createApp>>;
+const projects = new ProjectStore();
+
+beforeAll(async () => {
+  Object.assign(config, { stripeSecretKey: 'sk_test_x', stripeWebhookSecret: SECRET, stripePilotPrice: 'price_pilot', stripeMembershipPrice: 'price_member' });
+  app = await createApp();
+});
+afterEach(() => vi.restoreAllMocks());
+
+function sign(body: string, secret = SECRET, at = Math.floor(Date.now() / 1000)): string {
+  return `t=${at},v1=${createHmac('sha256', secret).update(`${at}.${body}`).digest('hex')}`;
+}
+
+function bundle(): CampaignBundle {
+  return {
+    campaignAngle: 'Angle', title: 'Guide title', subtitle: 'Subtitle', executiveSummary: 'Summary',
+    sections: Array.from({ length: 4 }, (_, index) => ({ eyebrow: `P${index}`, title: `Section ${index}`, body: ['Body'], pullQuote: undefined, sourceTimestamp: undefined })),
+    actionChecklist: ['One', 'Two', 'Three', 'Four'],
+    linkedinPosts: Array.from({ length: 8 }, (_, index) => ({ hook: `Hook ${index}`, body: 'Post body', cta: 'Comment' })),
+    emails: Array.from({ length: 3 }, (_, index) => ({ subject: `Subject ${index}`, preview: 'Preview', body: 'Body', cta: 'Reply' })),
+    landingPage: { eyebrow: 'Guide', headline: 'Headline', subheadline: 'Sub', bullets: ['A', 'B', 'C'], formHeading: 'Get it', buttonLabel: 'Send' },
+    sourceReferences: [],
+  };
+}
+
+async function reviewProject() {
+  const project = await projects.create(intakeSchema.parse({
+    companyName: 'Pay Advisory', contactName: 'Sam Lee', contactEmail: 'sam@example.com', website: 'https://example.com',
+    sourceType: 'podcast', transcript: '[00:00] Sam: Pricing changes fail in the handover.', audience: 'Partners', offer: 'Advice', callToAction: 'Reply',
+  }), 'demo');
+  return projects.update(project.id, { status: 'client-review', bundle: bundle(), quality: { score: 100, checks: [], blockers: [] } });
+}
+
+describe('Stripe signatures', () => {
+  it('accepts a valid signature and rejects tampering or old events', () => {
+    const body = JSON.stringify({ id: 'evt_1', type: 'x', data: { object: {} } });
+    expect(verifyStripeEvent(Buffer.from(body), sign(body), SECRET).id).toBe('evt_1');
+    expect(() => verifyStripeEvent(Buffer.from(`${body} `), sign(body), SECRET)).toThrow('Invalid');
+    expect(() => verifyStripeEvent(Buffer.from(body), sign(body, SECRET, Math.floor(Date.now() / 1000) - 3600), SECRET)).toThrow('too old');
+  });
+});
+
+describe('payments', () => {
+  it('offers the pilot on the review page and sends the client to Stripe Checkout', async () => {
+    const project = await reviewProject();
+    const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
+    expect(html).toContain(`/pay/${project.reviewToken}?plan&#x3D;pilot`);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_1' }), { status: 200 }));
+    const response = await request(app).get(`/pay/${project.reviewToken}?plan=pilot`).expect(303);
+    expect(response.headers.location).toBe('https://checkout.stripe.com/c/pay/cs_1');
+    const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(sent.get('mode')).toBe('payment');
+    expect(sent.get('line_items[0][price]')).toBe('price_pilot');
+    expect(sent.get('metadata[projectId]')).toBe(project.id);
+  });
+
+  it('unlocks the files when Stripe confirms the pilot, then offers the membership', async () => {
+    const project = await reviewProject();
+    const body = JSON.stringify({ id: `evt_${project.id}`, type: 'checkout.session.completed', data: { object: { payment_status: 'paid', customer: 'cus_1', metadata: { projectId: project.id, plan: 'pilot' } } } });
+    await request(app).post('/api/stripe/webhook').set('stripe-signature', 'bad').set('content-type', 'application/json').send(body).expect(400);
+    expect((await projects.get(project.id))?.paidAt).toBeUndefined();
+    await request(app).post('/api/stripe/webhook').set('stripe-signature', sign(body)).set('content-type', 'application/json').send(body).expect(200);
+    const paid = await projects.get(project.id);
+    expect(paid?.paidAt).toBeTruthy();
+    expect(paid?.paidPlan).toBe('pilot');
+    expect(paid?.stripeCustomerId).toBe('cus_1');
+    await projects.update(project.id, { status: 'approved' });
+    const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
+    expect(html).toContain('?plan&#x3D;membership');
+  });
+});
