@@ -16,7 +16,7 @@ import { notifyOperator, sendApplicationEmails } from './notifications.js';
 import { assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
 import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
-import { renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
+import { previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
 import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, reviewAssetFiles } from './review.js';
 import { ProjectStore } from './store.js';
@@ -210,8 +210,19 @@ export async function createApp() {
   app.get('/preview/:token', asyncHandler(async (request, response) => {
     const prospect = await prospectStore.findByToken(param(request, 'token'));
     if (!prospect || !prospect.preview || !prospect.qualification) return response.status(404).send('Campaign Preview is not available.');
-    response.type('html').send(renderProspectPreview(prospect));
+    const sample = prospect.sampleProjectId ? previewSample(await store.get(prospect.sampleProjectId)) : undefined;
+    response.setHeader('X-Robots-Tag', 'noindex');
+    response.type('html').send(renderProspectPreview(prospect, sample));
     void recordPreviewView(prospect.id).catch((error: unknown) => console.error('Preview view tracking failed:', error));
+  }));
+  app.get('/preview/:token/sample/:name', asyncHandler(async (request, response) => {
+    const prospect = await prospectStore.findByToken(param(request, 'token'));
+    const sample = prospect?.preview && prospect.sampleProjectId ? previewSample(await store.get(prospect.sampleProjectId)) : undefined;
+    const file = previewSampleFiles(sample).find((candidate) => path.basename(candidate) === request.params.name);
+    if (!file) return response.status(404).send('Not found');
+    response.setHeader('Cache-Control', 'private, max-age=300');
+    response.setHeader('X-Robots-Tag', 'noindex');
+    response.sendFile(file);
   }));
 
   app.get('/unsubscribe/:token', asyncHandler(async (request, response) => {
@@ -276,6 +287,21 @@ export async function createApp() {
     prospectEngine.enqueue(id);
     response.status(202).json({ status: 'queued' });
   }));
+  // Attaches (or with projectId null, detaches) a finished production of the prospect's own episode as the preview sample.
+  app.post('/api/prospects/:id/sample', asyncHandler(async (request, response) => {
+    const id = param(request, 'id');
+    const prospect = await prospectStore.get(id);
+    if (!prospect) return response.status(404).json({ error: 'Prospect not found' });
+    const projectId = request.body?.projectId;
+    if (projectId === null) return response.json(await prospectStore.update(id, { sampleProjectId: undefined }, { type: 'note', message: 'Sample production removed from the Campaign Preview' }));
+    if (typeof projectId !== 'string') return response.status(400).json({ error: 'projectId is required' });
+    const project = await store.get(projectId);
+    if (!project) return response.status(404).json({ error: 'Project not found' });
+    if (!previewSample(project)) return response.status(409).json({ error: 'The project has no rendered guide pages yet' });
+    if (project.prospectId && project.prospectId !== id) return response.status(409).json({ error: 'The project already belongs to another prospect' });
+    await store.update(project.id, { prospectId: id }, { type: 'note', message: `Used as the Campaign Preview sample for ${prospect.input.companyName}` });
+    response.json(await prospectStore.update(id, { sampleProjectId: project.id }, { type: 'note', message: `Real sample attached to the Campaign Preview (project ${project.id.slice(0, 8)})` }));
+  }));
   app.post('/api/prospects/:id/approve', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
     const prospect = await prospectStore.get(id);
@@ -292,7 +318,7 @@ export async function createApp() {
     const result = await sendProspectEmail(prospect);
     if (result.dryRun) {
       await prospectStore.update(id, {}, { type: 'email', message: 'Email prepared for manual sending from the outreach mailbox' });
-      return response.json({ status: 'manual', email: result.email, previewUrl: `${config.publicUrl}/preview/${prospect.previewToken}` });
+      return response.json({ status: 'manual', email: result.email, previewUrl: `${config.previewBaseUrl}/${prospect.previewToken}` });
     }
     response.json(await prospectStore.update(id, { status: 'sent', sentAt: new Date().toISOString(), providerMessageId: result.messageId }, { type: 'email', message: 'Personalized outreach sent' }));
   }));
@@ -422,7 +448,7 @@ async function recordPreviewView(prospectId: string): Promise<void> {
   const views = (prospect.previewViews ?? 0) + 1;
   const first = views === 1;
   await prospectStore.update(prospectId, { previewViews: views, previewFirstViewedAt: prospect.previewFirstViewedAt ?? new Date().toISOString() }, first ? { type: 'note', message: 'Campaign Preview opened for the first time' } : undefined);
-  if (first) alertOperator(`Preview opened · ${prospect.input.companyName}`, [`${prospect.input.contactName || 'The contact'} (${prospect.input.contactEmail}) opened their Campaign Preview.`, `Preview: ${config.publicUrl}/preview/${prospect.previewToken}`], `afterword-preview-opened-${prospect.id}`);
+  if (first) alertOperator(`Preview opened · ${prospect.input.companyName}`, [`${prospect.input.contactName || 'The contact'} (${prospect.input.contactEmail}) opened their Campaign Preview.`, `Preview: ${config.previewBaseUrl}/${prospect.previewToken}`], `afterword-preview-opened-${prospect.id}`);
 }
 
 function normalizeIntake(body: Record<string, unknown>): Record<string, unknown> {

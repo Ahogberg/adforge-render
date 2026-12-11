@@ -16,7 +16,7 @@ export function outreachSendsAutomatically(): boolean {
 
 export function composeOutreach(prospect: Prospect): ComposedOutreach {
   if (!prospect.preview) throw new Error('Generate a Campaign Preview before outreach');
-  const previewUrl = `${config.publicUrl}/preview/${prospect.previewToken}`;
+  const previewUrl = `${config.previewBaseUrl}/${prospect.previewToken}`;
   const unsubscribeUrl = `${config.publicUrl}/unsubscribe/${prospect.previewToken}`;
   return {
     to: prospect.input.contactEmail,

@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
 import { generateProspectPreview } from '../src/ai.js';
 import { sendProspectEmail } from '../src/outreach.js';
-import { renderProspectPreview } from '../src/prospect-preview.js';
-import { prospectInputSchema, type BrandProfile, type Prospect } from '../src/types.js';
+import { previewSample, previewSampleFiles, renderProspectPreview } from '../src/prospect-preview.js';
+import { prospectInputSchema, type BrandProfile, type Project, type Prospect } from '../src/types.js';
 
 const input = prospectInputSchema.parse({
   companyName: 'Signal Partners',
@@ -79,5 +79,35 @@ describe('prospect generation', () => {
       Object.assign(config, saved);
       fetchSpy.mockRestore();
     }
+  });
+
+  it('shows real guide pages and a 9:16 clip from an attached production, and serves nothing else', async () => {
+    const generated = await generateProspectPreview(input, brand);
+    const prospect: Prospect = {
+      id: 'prospect-3', previewToken: 'tok-3', input, status: 'preview-ready',
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), mode: 'demo',
+      brand, ...generated, sampleProjectId: 'project-3', events: [],
+    };
+    const project = {
+      artifacts: {
+        pdf: '/s/guide.pdf', landingPage: '/s/landing.html', deliveryZip: '/s/delivery.zip',
+        guidePages: ['/s/page-1.jpg', '/s/page-2.jpg', '/s/page-3.jpg', '/s/page-4.jpg'],
+        mockups: { book: '/s/mockups/book.png', spread: '/s/mockups/spread.png', tablet: '/s/mockups/tablet.png' },
+        motionClips: [{ file: '/s/stat.mp4', poster: '/s/stat.jpg', title: 'Figure', kind: 'stat', durationSeconds: 8 }],
+        speakerClips: [{ file: '/s/speaker.mp4', poster: '/s/speaker.jpg', title: 'In their words', kind: 'speaker', durationSeconds: 40, voiced: true, vertical: '/s/speaker-9x16.mp4' }],
+      },
+    } as unknown as Project;
+    const sample = previewSample(project);
+    expect(sample?.cover).toBe('/s/mockups/book.png');
+    expect(sample?.pages).toEqual(['/s/page-2.jpg', '/s/page-3.jpg']);
+    expect(sample?.clip).toMatchObject({ file: '/s/speaker-9x16.mp4', vertical: true });
+    const files = previewSampleFiles(sample);
+    expect(files).not.toContain('/s/guide.pdf');
+    expect(files).not.toContain('/s/page-4.jpg');
+    const html = renderProspectPreview(prospect, sample);
+    expect(html).toContain('Already made from your episode.');
+    expect(html).toContain('/preview/tok-3/sample/speaker-9x16.mp4');
+    expect(html).toContain('/preview/tok-3/sample/book.png');
+    expect(previewSample({ artifacts: { pdf: '', landingPage: '', deliveryZip: '' } } as unknown as Project)).toBeUndefined();
   });
 });
