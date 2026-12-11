@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import OpenAI from 'openai';
 import { config } from './config.js';
-import { prepareAudioForTranscription } from './media.js';
+import { splitAudioForTranscription } from './media.js';
 import { MAX_TRANSCRIPT_CHARS } from './quality.js';
 import {
   SECTION_LAYOUTS,
@@ -20,7 +20,8 @@ import {
   type ProspectQualification,
 } from './types.js';
 
-const client = config.openaiKey ? new OpenAI({ apiKey: config.openaiKey }) : undefined;
+// Transcription of a long piece can take minutes; allow it and retry a request that times out.
+const client = config.openaiKey ? new OpenAI({ apiKey: config.openaiKey, timeout: 15 * 60 * 1000, maxRetries: 3 }) : undefined;
 
 const textItem = (fields: string[]) => ({ type: 'object', additionalProperties: false, required: fields, properties: Object.fromEntries(fields.map((field) => [field, { type: 'string' }])) });
 const nullable = <T extends object>(schema: T) => ({ anyOf: [schema, { type: 'null' }] });
@@ -160,21 +161,32 @@ export function isLiveAi(): boolean { return Boolean(client); }
 
 export async function transcribeFile(filePath: string): Promise<string> {
   if (!client) return demoTranscript;
-  // Large uploads (any video, long audio) are reduced to a small speech MP3 first: the API caps files at 25 MB.
-  const speech = await prepareAudioForTranscription(filePath, path.join(config.uploadDir, '.work'));
-  const response = await client.audio.transcriptions.create({
-    file: createReadStream(speech),
-    model: config.transcriptionModel,
-    response_format: 'diarized_json',
-    chunking_strategy: 'auto',
-  });
-  if ('segments' in response && Array.isArray(response.segments)) {
-    return response.segments.map((segment) => {
-      const row = segment as { speaker?: string; start?: number; text?: string };
-      return `[${formatTime(row.start ?? 0)}] ${row.speaker ?? 'Speaker'}: ${row.text ?? ''}`;
-    }).join('\n');
+  // The source is reduced to small speech MP3 pieces: the API caps files at 25 MB and the diarizing model at 1,400 seconds.
+  const pieces = await splitAudioForTranscription(filePath, path.join(config.uploadDir, '.work'));
+  const rows: string[] = [];
+  for (const [index, piece] of pieces.entries()) {
+    const response = await client.audio.transcriptions.create({
+      file: createReadStream(piece.file),
+      model: config.transcriptionModel,
+      response_format: 'diarized_json',
+      chunking_strategy: 'auto',
+    });
+    rows.push(...transcriptRows(response, piece.offsetSeconds, pieces.length > 1 ? index + 1 : undefined));
   }
-  return 'text' in response ? String(response.text) : JSON.stringify(response);
+  return rows.join('\n');
+}
+
+/** Transcript lines with recording-wide timestamps; speaker labels are per piece, so they carry the piece number. */
+export function transcriptRows(response: unknown, offsetSeconds: number, piece?: number): string[] {
+  const body = response as { segments?: unknown; text?: unknown };
+  if (Array.isArray(body.segments)) {
+    return body.segments.map((segment) => {
+      const row = segment as { speaker?: string; start?: number; text?: string };
+      const speaker = row.speaker ?? 'Speaker';
+      return `[${formatTime(offsetSeconds + (row.start ?? 0))}] ${piece ? `${speaker} (part ${piece})` : speaker}: ${row.text ?? ''}`;
+    });
+  }
+  return [typeof body.text === 'string' ? body.text : JSON.stringify(response)];
 }
 
 export interface TimedWord { word: string; start: number; end: number }

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
 
@@ -188,4 +188,31 @@ export async function prepareAudioForTranscription(file: string, workDir: string
   const output = path.join(workDir, `${path.basename(file).replace(/\.[^.]+$/, '')}-speech.mp3`);
   await runFfmpeg(['-i', file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', output]);
   return output;
+}
+
+/** Longest piece sent to the transcription model in one request; the diarizing model refuses audio over 1,400 seconds. */
+export const TRANSCRIPTION_SEGMENT_SECONDS = 600;
+
+/**
+ * Splits a source into speech MP3 pieces of at most TRANSCRIPTION_SEGMENT_SECONDS, each with the
+ * second in the recording where it starts, so long episodes can be transcribed piece by piece.
+ * A short source comes back as one piece.
+ */
+export async function splitAudioForTranscription(file: string, workDir: string): Promise<Array<{ file: string; offsetSeconds: number }>> {
+  const speech = await prepareAudioForTranscription(file, workDir);
+  if (!(await ffmpegAvailable())) return [{ file: speech, offsetSeconds: 0 }];
+  const { durationSeconds } = await probe(speech);
+  if (durationSeconds > 0 && durationSeconds <= TRANSCRIPTION_SEGMENT_SECONDS) return [{ file: speech, offsetSeconds: 0 }];
+  const dir = path.join(workDir, `${path.basename(file).replace(/\.[^.]+$/, '')}-pieces`);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  await runFfmpeg(['-i', speech, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_time', String(TRANSCRIPTION_SEGMENT_SECONDS), '-reset_timestamps', '1', path.join(dir, 'piece-%03d.mp3')]);
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.mp3')).sort().map((name) => path.join(dir, name));
+  const pieces: Array<{ file: string; offsetSeconds: number }> = [];
+  let offsetSeconds = 0;
+  for (const piece of files) {
+    pieces.push({ file: piece, offsetSeconds });
+    offsetSeconds += (await probe(piece)).durationSeconds;
+  }
+  return pieces;
 }

@@ -95,7 +95,9 @@ describe('prospect generation', () => {
         mockups: { book: '/s/mockups/book.png', spread: '/s/mockups/spread.png', tablet: '/s/mockups/tablet.png' },
         motionClips: [{ file: '/s/stat.mp4', poster: '/s/stat.jpg', title: 'Figure', kind: 'stat', durationSeconds: 8 }],
         speakerClips: [{ file: '/s/speaker.mp4', poster: '/s/speaker.jpg', title: 'In their words', kind: 'speaker', durationSeconds: 40, voiced: true, vertical: '/s/speaker-9x16.mp4' }],
+        postCards: ['/s/post-01.png', '/s/post-02.png', '/s/post-03.png'],
       },
+      bundle: { linkedinPosts: [1, 2, 3].map((n) => ({ hook: `Hook ${n}`, body: `Body ${n}`, cta: `Cta ${n}` })) },
     } as unknown as Project;
     const sample = previewSample(project);
     expect(sample?.cover).toBe('/s/mockups/book.png');
@@ -104,10 +106,15 @@ describe('prospect generation', () => {
     const files = previewSampleFiles(sample);
     expect(files).not.toContain('/s/guide.pdf');
     expect(files).not.toContain('/s/page-4.jpg');
+    expect(files).toContain('/s/post-02.png');
+    expect(files).not.toContain('/s/post-03.png');
     const html = renderProspectPreview(prospect, sample);
     expect(html).toContain('Already made from your episode.');
     expect(html).toContain('/preview/tok-3/sample/speaker-9x16.mp4');
     expect(html).toContain('/preview/tok-3/sample/book.png');
+    expect(html).toContain('/preview/tok-3/sample/post-01.png');
+    expect(html).toContain('Hook 2');
+    expect(html).not.toContain('Hook 3');
     expect(previewSample({ artifacts: { pdf: '', landingPage: '', deliveryZip: '' } } as unknown as Project)).toBeUndefined();
   });
 });
