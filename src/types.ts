@@ -349,6 +349,8 @@ export interface Prospect {
   previewViews?: number;
   previewFirstViewedAt?: string;
   appliedProjectId?: string;
+  /** Finished production of the prospect's own episode, shown as a real sample on the Campaign Preview. */
+  sampleProjectId?: string;
   error?: string;
   events: ProspectEvent[];
 }

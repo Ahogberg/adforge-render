@@ -75,7 +75,7 @@ function renderProspectDetail(item) {
   const email = item.preview ? `<div class="email-preview"><span>Outreach draft</span><strong>${escapeHtml(item.preview.outreachSubject)}</strong><pre>${escapeHtml(item.preview.outreachBody)}</pre></div>` : '';
   const qualification = item.qualification ? `<div class="score-card"><div><span>Fit score</span><b>${item.qualification.score}</b><small>Tier ${item.qualification.tier}</small></div><ul>${item.qualification.fitReasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join('')}</ul></div>` : '<div class="empty inline">Generate a preview to qualify this prospect.</div>';
   const actions = prospectActions(item, previewUrl);
-  $('#detail-panel').innerHTML = `<section class="project-detail"><div class="detail-head"><div><span class="overline">${escapeHtml(item.input.role || item.input.country || 'Expert-led B2B')}</span><h2>${escapeHtml(item.input.companyName)}</h2><p>${escapeHtml(item.input.sourceTitle)}</p></div><span class="status-pill">${escapeHtml(item.status)}</span></div><div class="detail-grid"><div class="info-card"><span>Contact</span><strong>${escapeHtml(item.input.contactName || 'Not supplied')}<br>${escapeHtml(item.input.contactEmail || 'Email required')}</strong></div><div class="info-card"><span>Source</span><strong><a href="${escapeHtml(item.input.sourceUrl)}" target="_blank" rel="noreferrer">Open public source ↗</a></strong></div>${item.sentAt ? `<div class="info-card"><span>Preview opened</span><strong>${item.previewViews ? `${item.previewViews}× · first ${new Date(item.previewFirstViewedAt).toLocaleString()}` : 'Not yet'}</strong></div>` : ''}${item.appliedProjectId ? `<div class="info-card"><span>Application</span><strong>Applied · project ${escapeHtml(item.appliedProjectId.slice(0, 8))}</strong></div>` : ''}</div>${qualification}${item.preview ? `<div class="preview-angle"><span>Campaign angle</span><h3>${escapeHtml(item.preview.campaignAngle)}</h3><p>${escapeHtml(item.preview.whyNow)}</p></div>` : ''}${email}<div class="actions">${actions}</div>${item.error ? `<p style="color:var(--red)">${escapeHtml(item.error)}</p>` : ''}</section>`;
+  $('#detail-panel').innerHTML = `<section class="project-detail"><div class="detail-head"><div><span class="overline">${escapeHtml(item.input.role || item.input.country || 'Expert-led B2B')}</span><h2>${escapeHtml(item.input.companyName)}</h2><p>${escapeHtml(item.input.sourceTitle)}</p></div><span class="status-pill">${escapeHtml(item.status)}</span></div><div class="detail-grid"><div class="info-card"><span>Contact</span><strong>${escapeHtml(item.input.contactName || 'Not supplied')}<br>${escapeHtml(item.input.contactEmail || 'Email required')}</strong></div><div class="info-card"><span>Source</span><strong><a href="${escapeHtml(item.input.sourceUrl)}" target="_blank" rel="noreferrer">Open public source ↗</a></strong></div>${item.sentAt ? `<div class="info-card"><span>Preview opened</span><strong>${item.previewViews ? `${item.previewViews}× · first ${new Date(item.previewFirstViewedAt).toLocaleString()}` : 'Not yet'}</strong></div>` : ''}${item.sampleProjectId ? `<div class="info-card"><span>Real sample</span><strong>Project ${escapeHtml(item.sampleProjectId.slice(0, 8))} on the preview</strong></div>` : ''}${item.appliedProjectId ? `<div class="info-card"><span>Application</span><strong>Applied · project ${escapeHtml(item.appliedProjectId.slice(0, 8))}</strong></div>` : ''}</div>${qualification}${item.preview ? `<div class="preview-angle"><span>Campaign angle</span><h3>${escapeHtml(item.preview.campaignAngle)}</h3><p>${escapeHtml(item.preview.whyNow)}</p></div>` : ''}${email}<div class="actions">${actions}</div>${item.error ? `<p style="color:var(--red)">${escapeHtml(item.error)}</p>` : ''}</section>`;
   bindProspectActions();
 }
 
@@ -83,6 +83,11 @@ function prospectActions(item, previewUrl) {
   const actions = [];
   if (!['sent', 'won', 'unsubscribed'].includes(item.status)) actions.push(`<button data-generate="${item.id}">${item.preview ? 'Regenerate' : 'Generate preview'}</button>`);
   if (item.preview) actions.push(`<a href="${previewUrl}" target="_blank">Open Campaign Preview</a>`);
+  if (item.preview) {
+    const finished = state.projects.filter((project) => project.artifacts?.guidePages?.length && (!project.prospectId || project.prospectId === item.id));
+    if (item.sampleProjectId) actions.push(`<button data-sample-remove="${item.id}">Remove real sample</button>`);
+    else if (finished.length) actions.push(`<select data-sample-select="${item.id}"><option value="">Attach real sample…</option>${finished.map((project) => `<option value="${project.id}">${escapeHtml(project.intake.companyName)} · ${escapeHtml(project.id.slice(0, 8))}</option>`).join('')}</select>`);
+  }
   if (item.status === 'preview-ready') actions.push(`<button class="primary" data-approve-prospect="${item.id}">Approve outreach</button>`);
   if (item.status === 'approved') actions.push(`<button class="primary" data-send="${item.id}">Send approved email</button>`);
   if (['sent', 'replied'].includes(item.status)) actions.push(`<button data-status="qualified" data-id="${item.id}">Mark qualified</button>`);
@@ -149,6 +154,13 @@ function emptyDetail(title, copy) { $('#detail-panel').innerHTML = `<div class="
 function bindProspectActions() {
   document.querySelectorAll('[data-generate]').forEach((button) => button.onclick = () => act(`/api/prospects/${button.dataset.generate}/generate`));
   document.querySelectorAll('[data-approve-prospect]').forEach((button) => button.onclick = () => act(`/api/prospects/${button.dataset.approveProspect}/approve`));
+  const setSample = async (id, projectId) => {
+    try { await api(`/api/prospects/${id}/sample`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId }) }); }
+    catch (error) { alert(error.message); }
+    await load();
+  };
+  document.querySelectorAll('[data-sample-select]').forEach((select) => select.onchange = () => { if (select.value) void setSample(select.dataset.sampleSelect, select.value); });
+  document.querySelectorAll('[data-sample-remove]').forEach((button) => button.onclick = () => setSample(button.dataset.sampleRemove, null));
   document.querySelectorAll('[data-send]').forEach((button) => button.onclick = async () => {
     const id = button.dataset.send;
     try {
