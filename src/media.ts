@@ -191,7 +191,7 @@ export async function prepareAudioForTranscription(file: string, workDir: string
 }
 
 /** Longest piece sent to the transcription model in one request; the diarizing model refuses audio over 1,400 seconds. */
-export const TRANSCRIPTION_SEGMENT_SECONDS = 600;
+export const TRANSCRIPTION_SEGMENT_SECONDS = 300;
 
 /**
  * Splits a source into speech MP3 pieces of at most TRANSCRIPTION_SEGMENT_SECONDS, each with the
