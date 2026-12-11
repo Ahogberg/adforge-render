@@ -114,6 +114,8 @@ describe('prospect generation', () => {
     expect(html).toContain('/preview/tok-3/sample/book.png');
     expect(html).toContain('/preview/tok-3/sample/post-01.png');
     expect(html).toContain('Hook 2');
+    expect(html).toContain('class="post-cta"');
+    expect(html).not.toContain('sample/speaker.jpg"');
     expect(html).not.toContain('Hook 3');
     expect(previewSample({ artifacts: { pdf: '', landingPage: '', deliveryZip: '' } } as unknown as Project)).toBeUndefined();
   });
