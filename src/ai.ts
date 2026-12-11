@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import OpenAI from 'openai';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { config } from './config.js';
 import { splitAudioForTranscription } from './media.js';
 import { MAX_TRANSCRIPT_CHARS } from './quality.js';
@@ -21,7 +22,18 @@ import {
 } from './types.js';
 
 // Transcription of a long piece can take minutes; allow it and retry a request that times out.
-const client = config.openaiKey ? new OpenAI({ apiKey: config.openaiKey, timeout: 15 * 60 * 1000, maxRetries: 3 }) : undefined;
+// Node's built-in fetch gives up when response headers take over 5 minutes, which a diarized transcription can,
+// so the client uses its own connection pool with the same 15-minute limit as the request timeout.
+const AI_TIMEOUT_MS = 15 * 60 * 1000;
+const aiDispatcher = new Agent({ headersTimeout: AI_TIMEOUT_MS, bodyTimeout: AI_TIMEOUT_MS });
+const client = config.openaiKey
+  ? new OpenAI({
+    apiKey: config.openaiKey,
+    timeout: AI_TIMEOUT_MS,
+    maxRetries: 3,
+    fetch: ((url: string, init?: Record<string, unknown>) => undiciFetch(url, { ...init, dispatcher: aiDispatcher } as never)) as unknown as typeof fetch,
+  })
+  : undefined;
 
 const textItem = (fields: string[]) => ({ type: 'object', additionalProperties: false, required: fields, properties: Object.fromEntries(fields.map((field) => [field, { type: 'string' }])) });
 const nullable = <T extends object>(schema: T) => ({ anyOf: [schema, { type: 'null' }] });

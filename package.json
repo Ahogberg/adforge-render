@@ -49,6 +49,7 @@
     "multer": "^2.0.2",
     "openai": "^6.3.0",
     "playwright": "1.62.0",
+    "undici": "^7.30.5",
     "zod": "^4.1.5"
   },
   "devDependencies": {
