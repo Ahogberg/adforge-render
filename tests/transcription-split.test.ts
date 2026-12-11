@@ -21,9 +21,9 @@ describe('long-source transcription', () => {
       await runFfmpeg(['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`, '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', source]);
       const pieces = await splitAudioForTranscription(source, path.join(dir, 'work'));
       expect(pieces).toHaveLength(3);
-      expect(pieces[0].offsetSeconds).toBe(0);
-      expect(pieces[1].offsetSeconds).toBeGreaterThan(TRANSCRIPTION_SEGMENT_SECONDS - 2);
-      expect(pieces[2].offsetSeconds).toBeLessThan(TRANSCRIPTION_SEGMENT_SECONDS * 2 + 2);
+      expect(pieces[0]?.offsetSeconds).toBe(0);
+      expect(pieces[1]?.offsetSeconds).toBeGreaterThan(TRANSCRIPTION_SEGMENT_SECONDS - 2);
+      expect(pieces[2]?.offsetSeconds).toBeLessThan(TRANSCRIPTION_SEGMENT_SECONDS * 2 + 2);
       for (const piece of pieces) expect((await probe(piece.file)).durationSeconds).toBeLessThanOrEqual(TRANSCRIPTION_SEGMENT_SECONDS + 2);
     } finally {
       await rm(dir, { recursive: true, force: true });
