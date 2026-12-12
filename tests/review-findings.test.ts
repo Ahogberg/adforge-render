@@ -103,7 +103,9 @@ describe('source before payment and production', () => {
   });
 
   it('keeps the chosen start in the intake', () => {
-    expect(intakeSchema.parse({ ...intake(), startTiming: 'next-month' }).startTiming).toBe('next-month');
+    const parsed = intakeSchema.parse({ ...intake(), startTiming: 'next-month', episodeTitle: 'Ep 30: Cash flow' });
+    expect(parsed.startTiming).toBe('next-month');
+    expect(parsed.episodeTitle).toBe('Ep 30: Cash flow');
   });
 });
 

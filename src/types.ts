@@ -32,6 +32,8 @@ export const intakeSchema = z.object({
   expertName: z.string().trim().max(120).optional().default(''),
   voiceExamples: z.string().trim().max(15_000).optional().default(''),
   startTiming: z.enum(['this-month', 'next-month', 'exploring']).optional(),
+  /** The episode the applicant picked in the site's podcast finder. */
+  episodeTitle: z.string().trim().max(300).optional(),
 });
 
 export const sourceReferenceSchema = z.object({

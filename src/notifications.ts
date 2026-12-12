@@ -40,6 +40,7 @@ export async function sendApplicationEmails(project: Project): Promise<{ confirm
         `Company: ${project.intake.companyName}`,
         `Website: ${project.intake.website}`,
         `Source: ${project.intake.sourceUrl || project.intake.sourceType}`,
+        ...(project.intake.episodeTitle ? [`Chosen episode: ${project.intake.episodeTitle}`] : []),
         `Recording: ${project.sourceFile ? 'uploaded' : project.transcript ? 'transcript pasted' : 'NOT attached yet. Get the file or a transcript before taking payment.'}`,
         ...(project.intake.startTiming ? [`Preferred start: ${START_LABELS[project.intake.startTiming]}`] : []),
         `Audience: ${project.intake.audience}`,
