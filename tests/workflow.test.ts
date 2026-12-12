@@ -38,7 +38,7 @@ function bundle(): CampaignBundle {
 
 async function projectInReview(revisionCount = 0) {
   const project = await projects.create(intakeSchema.parse(intakeFields()), 'demo');
-  return projects.update(project.id, { status: 'client-review', bundle: bundle(), quality: { score: 100, checks: [], blockers: [] }, revisionCount });
+  return projects.update(project.id, { status: 'client-review', bundle: bundle(), quality: { score: 100, checks: [], blockers: [] }, artifacts: { pdf: '/x/guide.pdf', landingPage: '/x/landing.html', deliveryZip: '/x/z.zip' }, revisionCount });
 }
 
 describe('public intake', () => {

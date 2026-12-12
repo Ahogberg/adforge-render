@@ -1,6 +1,6 @@
 import { scrapeBrand } from './brand.js';
 import { config } from './config.js';
-import { demoSourceTranscript, generateCampaign, repairCampaign, transcribeFile, type CampaignContext } from './ai.js';
+import { demoSourceTranscript, generateCampaign, isLiveAi, repairCampaign, transcribeFile, type CampaignContext } from './ai.js';
 import { ClientStore } from './client-store.js';
 import { inspectCampaign } from './quality.js';
 import { uniqueGuideSlug } from './guide-page.js';
@@ -51,13 +51,15 @@ export class ProductionPipeline {
   private async run(projectId: string): Promise<void> {
     try {
       let project = await this.requireProject(projectId);
+      // A real order never gets demo output: without the AI service the job stops with a clear reason.
+      if (project.mode !== 'demo' && !isLiveAi()) throw new Error('The AI service is not configured (OPENAI_API_KEY is missing), so real productions are paused. Demo output is only used for demo projects.');
       await this.store.setStatus(projectId, 'transcribing', 16, 'Preparing and transcribing the source');
       let transcript = project.transcript;
       if (!transcript && project.sourceFile) transcript = await transcribeFile(project.sourceFile);
       if (!transcript) {
         // Demo projects have no upload; never send a placeholder path to the transcription API.
         if (project.mode === 'demo') transcript = demoSourceTranscript();
-        else throw new Error('A source upload or transcript is required before production can begin');
+        else throw new Error('A source upload or transcript is required before production can begin. Add the recording or transcript to this project, then run it again.');
       }
       project = await this.store.update(projectId, { transcript });
 
@@ -74,31 +76,31 @@ export class ProductionPipeline {
       const client = await this.clients.upsertFromIntake(project.intake);
       if (project.clientId !== client.id) project = await this.store.update(projectId, { clientId: client.id });
 
+      // The new draft, its quality report and its rendered files are kept off the project until all
+      // three are done and the draft has passed the quality gate. Until then the review page keeps
+      // showing the last version that passed, and a draft that fails is never shown to anyone.
       await this.store.setStatus(projectId, 'writing', 52, 'Developing the guide and campaign assets');
       const context: CampaignContext = {
         intake: project.intake, brand, transcript, revisionNote: project.revisionNote, client,
         onStage: (message) => this.store.update(projectId, {}, { type: 'status', message }),
       };
       let bundle = await generateCampaign(context);
-      project = await this.store.update(projectId, { bundle });
 
       await this.store.setStatus(projectId, 'quality-check', 72, 'Checking completeness, source coverage, and consistency');
       let quality: QualityReport = inspectCampaign(bundle, transcript, client.memory);
       for (let attempt = 1; quality.blockers.length && attempt <= MAX_REPAIR_ATTEMPTS; attempt += 1) {
         const failures = quality.checks.filter((check) => check.status === 'fail').map((check) => `${check.name}: ${check.detail}`);
-        await this.store.update(projectId, { quality }, { type: 'note', message: `Quality gate failed; repairing. ${failures.join(' ')}` });
+        await this.store.update(projectId, {}, { type: 'note', message: `Quality gate failed; repairing. ${failures.join(' ')}` });
         bundle = await repairCampaign(context, bundle, failures);
-        project = await this.store.update(projectId, { bundle });
         quality = inspectCampaign(bundle, transcript, client.memory);
       }
       if (quality.blockers.length) throw new Error(`Quality gate failed: ${quality.blockers.join(', ')}`);
-      project = await this.store.update(projectId, { quality });
 
       await this.store.setStatus(projectId, 'rendering', 84, 'Rendering the guide, LinkedIn visuals, and clips');
       if (!project.guideSlug) project = await this.store.update(projectId, { guideSlug: uniqueGuideSlug(project, await this.store.list()) });
-      const artifacts = await renderArtifacts(project, { onStage: (message) => this.store.update(projectId, {}, { type: 'status', message }) });
+      const artifacts = await renderArtifacts({ ...project, bundle, quality }, { onStage: (message) => this.store.update(projectId, {}, { type: 'status', message }) });
       if (artifacts.notes?.length) await this.store.update(projectId, {}, { type: 'note', message: `Rendering notes: ${artifacts.notes.join(' ')}` });
-      await this.store.update(projectId, { artifacts, status: 'client-review', progress: 100, error: undefined }, { type: 'status', message: `Campaign ready for one consolidated review (${describeArtifacts(artifacts)})` });
+      await this.store.update(projectId, { bundle, quality, artifacts, status: 'client-review', progress: 100, error: undefined }, { type: 'status', message: `Campaign ready for one consolidated review (${describeArtifacts(artifacts)})` });
     } catch (error) {
       await this.store.update(projectId, { status: 'failed', error: messageOf(error) }, { type: 'error', message: messageOf(error) });
     }

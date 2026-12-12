@@ -32,10 +32,17 @@ describe('hosted guide page', () => {
     expect(uniqueGuideSlug(project('a', { guideSlug: 'willow-virtual-cfo' }), taken)).toBe('willow-virtual-cfo');
   });
 
-  it('goes live only after payment and serves only the mockups', () => {
+  it('goes live only once paid and approved, comes down on refund, and serves only the mockups', () => {
     const artifacts = { pdf: '/x/guide.pdf', landingPage: '/x/landing-page.html', deliveryZip: '/x/z.zip', mockups: { book: '/x/mockups/guide-mockup-book.png', spread: '/x/mockups/guide-mockup-spread.png', tablet: '/x/mockups/guide-mockup-tablet.png' } };
+    const at = new Date().toISOString();
     expect(guidePageLive(project('d', { artifacts }))).toBe(false);
-    expect(guidePageLive(project('d', { artifacts, paidAt: new Date().toISOString() }))).toBe(true);
+    // Paying for the pilot is not a decision to publish: the client is still reviewing.
+    expect(guidePageLive(project('d', { artifacts, paidAt: at, status: 'client-review' }))).toBe(false);
+    expect(guidePageLive(project('d', { artifacts, approvedAt: at }))).toBe(false);
+    expect(guidePageLive(project('d', { artifacts, paidAt: at, approvedAt: at }))).toBe(true);
+    // An approved campaign that goes back into revision is not public while it changes.
+    expect(guidePageLive(project('d', { artifacts, paidAt: at, approvedAt: at, status: 'revision' }))).toBe(false);
+    expect(guidePageLive(project('d', { artifacts, paidAt: at, approvedAt: at, refundedAt: at }))).toBe(false);
     expect(guidePageAsset(artifacts, 'guide-mockup-book.png')).toBe('/x/mockups/guide-mockup-book.png');
     expect(guidePageAsset(artifacts, 'guide.pdf')).toBeUndefined();
     expect(guidePageAsset(artifacts, '..%2Fcampaign.json')).toBeUndefined();
@@ -91,7 +98,7 @@ describe('client leads', () => {
     const leads = [{ firstName: 'Ada', email: 'ada@example.com', at: '2026-12-09T10:00:00.000Z' }];
     const artifacts = { pdf: '/x/guide.pdf', landingPage: '/x/landing-page.html', deliveryZip: '/x/z.zip' };
     const base = { bundle, quality: { score: 100, checks: [], blockers: [] } as never, artifacts, guideSlug: 'willow', leads };
-    expect(renderReviewPage(project('g', { ...base, paidAt: '2026-12-09T09:00:00.000Z' }))).toContain('ada@example.com');
+    expect(renderReviewPage(project('g', { ...base, paidAt: '2026-12-09T09:00:00.000Z', approvedAt: '2026-12-09T09:30:00.000Z' }))).toContain('ada@example.com');
     expect(renderReviewPage(project('g', base))).not.toContain('ada@example.com');
   });
 });

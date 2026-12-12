@@ -34,4 +34,22 @@ describe('demo projects', () => {
     expect(done?.transcript).toBe(demoSourceTranscript());
     expect(transcribeFile).not.toHaveBeenCalled();
   });
+
+  it('stops a real order with a clear reason instead of producing demo output when the AI service is missing', async () => {
+    const store = new ProjectStore();
+    const clients = new ClientStore();
+    await store.initialize();
+    await clients.initialize();
+    const project = await store.create(intakeSchema.parse({ companyName: 'Real Co', contactName: 'Rae', contactEmail: 'rae@example.com', website: 'https://example.com', sourceType: 'podcast', transcript: 'A real transcript. '.repeat(20), audience: 'Partners', offer: 'Advisory', callToAction: 'Reply' }), 'live');
+    new ProductionPipeline(store, clients).enqueue(project.id);
+    let status = '';
+    for (let attempt = 0; attempt < 100 && !['client-review', 'failed'].includes(status); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      status = (await store.get(project.id))?.status ?? '';
+    }
+    const done = await store.get(project.id);
+    expect(status).toBe('failed');
+    expect(done?.error).toContain('OPENAI_API_KEY');
+    expect(done?.bundle).toBeUndefined();
+  });
 });

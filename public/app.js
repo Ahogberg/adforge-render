@@ -120,8 +120,12 @@ function renderProjectDetail(item) {
   const art = item.artifacts || {};
   const clips = (art.motionClips || []).length + (art.speakerClips || []).length;
   const deliverables = item.bundle ? [['Premium guide', `${item.bundle.sections.length} sections`], ['LinkedIn posts', item.bundle.linkedinPosts.length], ['Post visuals', (art.postCards || []).length || '—'], ['Carousel slides', (art.carouselSlides || []).length || '—'], ['Video clips', clips || '—'], ['Nurture emails', item.bundle.emails.length], ['Landing page', 'Ready'], ['Source references', item.bundle.sourceReferences.length]] : [['Production bundle', 'Generating']];
-  const actions = item.artifacts ? `<a href="/api/projects/${item.id}/download/deliveryZip" data-download>Download bundle</a><a href="/review/${item.reviewToken}" target="_blank">Open client review</a><button class="primary" data-approve-project="${item.id}">Approve</button>${item.paidAt ? '<span class="paid-pill">Paid</span>' : `<button data-mark-paid="${item.id}">Mark paid</button>`}` : `<button class="primary" data-run="${item.id}">Run production</button>`;
-  $('#detail-panel').innerHTML = `<section class="project-detail"><div class="detail-head"><div><span class="overline">${escapeHtml(item.intake.sourceType)}</span><h2>${escapeHtml(item.intake.companyName)}</h2><p>${escapeHtml(item.bundle?.campaignAngle || item.intake.offer)}</p></div><span class="status-pill">${escapeHtml(item.status)}</span></div><div class="stage-track">${[0,1,2,3,4,5].map((index) => `<i class="stage ${index < completed ? 'done' : ''}"></i>`).join('')}</div><div class="detail-grid"><div class="info-card"><span>Audience</span><strong>${escapeHtml(item.intake.audience)}</strong></div><div class="info-card"><span>Primary CTA</span><strong>${escapeHtml(item.intake.callToAction)}</strong></div><div class="info-card"><span>Quality gate</span><strong>${item.quality ? `${item.quality.score}/100 · ${item.quality.blockers.length ? 'Blocked' : 'Passed'}` : 'Waiting for content'}</strong></div>${item.status === 'intake' ? '<div class="info-card"><span>Next step</span><strong>Confirm fit and payment, then run production</strong></div>' : ''}${item.prospectId ? '<div class="info-card"><span>Lead source</span><strong>Campaign Preview outreach</strong></div>' : ''}${quoteCheck ? `<div class="info-card"><span>Quote check</span><strong>${escapeHtml(quoteCheck.detail)}</strong></div>` : ''}<div class="info-card"><span>Production mode</span><strong>${item.mode === 'live' ? 'Live OpenAI pipeline' : 'Deterministic demo'}</strong></div></div>${memoryCard(item)}<div class="deliverables">${deliverables.map(([name,count]) => `<div class="deliverable"><span>${name}</span><b>${count}</b></div>`).join('')}</div><div class="actions">${actions}</div>${art.designSummary ? `<p class="meta-note">Design: ${escapeHtml(art.designSummary)}</p>` : ''}${(art.notes || []).map((note) => `<p class="meta-note warn">${escapeHtml(note)}</p>`).join('')}${item.error ? `<p style="color:var(--red)">${escapeHtml(item.error)}</p>` : ''}</section>`;
+  const hasSource = Boolean(item.sourceFile || (item.transcript || '').trim()) || item.mode === 'demo';
+  const START = { 'this-month': 'This month', 'next-month': 'Next month', exploring: 'Just exploring' };
+  const mails = item.applicationEmails;
+  const intakeCards = `<div class="info-card"><span>Recording</span><strong>${item.sourceFile ? 'Uploaded' : (item.transcript || '').trim() ? 'Transcript' : item.mode === 'demo' ? 'Demo source' : 'Missing: add it before payment'}</strong></div>${item.intake.sourceUrl ? `<div class="info-card"><span>Episode link</span><strong><a href="${escapeHtml(item.intake.sourceUrl)}" target="_blank" rel="noreferrer">Open ↗</a></strong></div>` : ''}${item.intake.episodeTitle ? `<div class="info-card"><span>Chosen episode</span><strong>${escapeHtml(item.intake.episodeTitle)}</strong></div>` : ''}${item.intake.startTiming ? `<div class="info-card"><span>Preferred start</span><strong>${escapeHtml(START[item.intake.startTiming] || item.intake.startTiming)}</strong></div>` : ''}${mails ? `<div class="info-card"><span>Application emails</span><strong>Client ${escapeHtml(mails.confirmation)} · you ${escapeHtml(mails.operator)}</strong></div>` : ''}${item.refundedAt ? '<div class="info-card"><span>Payment</span><strong>Refunded · guide page down</strong></div>' : ''}`;
+  const actions = item.artifacts ? `<a href="/api/projects/${item.id}/download/deliveryZip" data-download>Download bundle</a><a href="/review/${item.reviewToken}" target="_blank">Open client review</a><button class="primary" data-approve-project="${item.id}">Approve</button>${item.paidAt ? '<span class="paid-pill">Paid</span>' : `<button data-mark-paid="${item.id}">Mark paid</button>`}` : `${hasSource ? `<button class="primary" data-run="${item.id}">Run production</button>` : ''}<button${hasSource ? '' : ' class="primary"'} data-add-file="${item.id}">${hasSource ? 'Replace recording' : 'Add recording'}</button><button data-add-transcript="${item.id}">Paste transcript</button>`;
+  $('#detail-panel').innerHTML = `<section class="project-detail"><div class="detail-head"><div><span class="overline">${escapeHtml(item.intake.sourceType)}</span><h2>${escapeHtml(item.intake.companyName)}</h2><p>${escapeHtml(item.bundle?.campaignAngle || item.intake.offer)}</p></div><span class="status-pill">${escapeHtml(item.status)}</span></div><div class="stage-track">${[0,1,2,3,4,5].map((index) => `<i class="stage ${index < completed ? 'done' : ''}"></i>`).join('')}</div><div class="detail-grid">${intakeCards}<div class="info-card"><span>Audience</span><strong>${escapeHtml(item.intake.audience)}</strong></div><div class="info-card"><span>Primary CTA</span><strong>${escapeHtml(item.intake.callToAction)}</strong></div><div class="info-card"><span>Quality gate</span><strong>${item.quality ? `${item.quality.score}/100 · ${item.quality.blockers.length ? 'Blocked' : 'Passed'}` : 'Waiting for content'}</strong></div>${item.status === 'intake' ? `<div class="info-card"><span>Next step</span><strong>${hasSource ? 'Confirm fit, then run production' : 'Get the recording or a transcript, then run production'}</strong></div>` : ''}${item.prospectId ? '<div class="info-card"><span>Lead source</span><strong>Campaign Preview outreach</strong></div>' : ''}${quoteCheck ? `<div class="info-card"><span>Quote check</span><strong>${escapeHtml(quoteCheck.detail)}</strong></div>` : ''}<div class="info-card"><span>Production mode</span><strong>${item.mode === 'live' ? 'Live OpenAI pipeline' : 'Deterministic demo'}</strong></div></div>${memoryCard(item)}<div class="deliverables">${deliverables.map(([name,count]) => `<div class="deliverable"><span>${name}</span><b>${count}</b></div>`).join('')}</div><div class="actions">${actions}</div>${art.designSummary ? `<p class="meta-note">Design: ${escapeHtml(art.designSummary)}</p>` : ''}${(art.notes || []).map((note) => `<p class="meta-note warn">${escapeHtml(note)}</p>`).join('')}${item.error ? `<p style="color:var(--red)">${escapeHtml(item.error)}</p>` : ''}</section>`;
   bindProjectActions();
 }
 
@@ -179,13 +183,33 @@ function bindProspectActions() {
 
 function bindProjectActions() {
   document.querySelectorAll('[data-run]').forEach((button) => button.onclick = () => act(`/api/projects/${button.dataset.run}/run`));
+  document.querySelectorAll('[data-add-file]').forEach((button) => button.onclick = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'audio/*,video/*';
+    input.onchange = async () => {
+      if (!input.files?.[0]) return;
+      const body = new FormData();
+      body.set('sourceFile', input.files[0]);
+      button.textContent = 'Uploading…';
+      try { await api(`/api/projects/${button.dataset.addFile}/source`, { method: 'POST', body }); } catch (error) { alert(error.message); }
+      await load();
+    };
+    input.click();
+  });
+  document.querySelectorAll('[data-add-transcript]').forEach((button) => button.onclick = async () => {
+    const transcript = prompt('Paste the full transcript (at least 200 characters)', '');
+    if (!transcript) return;
+    try { await api(`/api/projects/${button.dataset.addTranscript}/source`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript }) }); } catch (error) { alert(error.message); }
+    await load();
+  });
   document.querySelectorAll('[data-edit-memory]').forEach((button) => button.onclick = () => openMemory(button.dataset.editMemory));
   document.querySelectorAll('[data-mark-paid]').forEach((button) => button.onclick = () => act(`/api/projects/${button.dataset.markPaid}/mark-paid`));
   document.querySelectorAll('[data-approve-project]').forEach((button) => button.onclick = () => act(`/api/projects/${button.dataset.approveProject}/approve`));
   document.querySelectorAll('[data-download]').forEach((link) => link.onclick = (event) => { event.preventDefault(); fetch(link.href, { headers: { 'x-adforge-key': state.key } }).then((response) => { if (!response.ok) throw new Error('Download failed'); return response.blob(); }).then((blob) => { const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'afterword-delivery.zip'; anchor.click(); URL.revokeObjectURL(url); }); });
 }
 
-async function act(path) { await api(path, { method: 'POST' }); await load(); }
+async function act(path) { try { await api(path, { method: 'POST' }); } catch (error) { alert(error.message); } await load(); }
 function setView(view) { state.view = view; state.selected = currentList()[0]?.id || null; render(); }
 // An inline form rather than prompt(): mobile browsers often suppress dialogs that open on page load.
 function requestKey(message = '') {

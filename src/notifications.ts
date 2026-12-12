@@ -2,10 +2,14 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Handlebars from 'handlebars';
 import { config } from './config.js';
-import type { Project } from './types.js';
+import type { EmailDelivery, Project } from './types.js';
 
-export async function sendApplicationEmails(project: Project): Promise<{ confirmation: boolean; operator: boolean }> {
-  if (!config.resendKey || !config.intakeFrom) return { confirmation: false, operator: false };
+/**
+ * The client's confirmation and the operator's alert go out independently: a rejected client
+ * address must not stop the operator from hearing about the application, and the other way round.
+ */
+export async function sendApplicationEmails(project: Project): Promise<{ confirmation: EmailDelivery; operator: EmailDelivery }> {
+  if (!config.resendKey || !config.intakeFrom) return { confirmation: 'off', operator: 'off' };
   const source = await readFile(path.join(config.templateDir, 'application-confirmation.hbs'), 'utf8');
   const template = Handlebars.compile(source);
   const firstName = project.intake.contactName.split(/\s+/)[0] || project.intake.contactName;
@@ -20,15 +24,14 @@ export async function sendApplicationEmails(project: Project): Promise<{ confirm
     replyEmail: config.intakeReplyTo || 'hello@adforgecreative.com',
   });
 
-  await send({
+  const confirmation = send({
     to: project.intake.contactEmail,
     subject: 'We have your Afterword application',
     html,
     idempotencyKey: `afterword-intake-confirmation-${project.id}`,
   });
 
-  if (config.intakeNotifyTo) {
-    await send({
+  const operator = config.intakeNotifyTo ? send({
       to: config.intakeNotifyTo,
       subject: `New Afterword application · ${project.intake.companyName}`,
       text: [
@@ -37,6 +40,9 @@ export async function sendApplicationEmails(project: Project): Promise<{ confirm
         `Company: ${project.intake.companyName}`,
         `Website: ${project.intake.website}`,
         `Source: ${project.intake.sourceUrl || project.intake.sourceType}`,
+        ...(project.intake.episodeTitle ? [`Chosen episode: ${project.intake.episodeTitle}`] : []),
+        `Recording: ${project.sourceFile ? 'uploaded' : project.transcript ? 'transcript pasted' : 'NOT attached yet. Get the file or a transcript before taking payment.'}`,
+        ...(project.intake.startTiming ? [`Preferred start: ${START_LABELS[project.intake.startTiming]}`] : []),
         `Audience: ${project.intake.audience}`,
         `Offer: ${project.intake.offer}`,
         `CTA: ${project.intake.callToAction}`,
@@ -45,10 +51,16 @@ export async function sendApplicationEmails(project: Project): Promise<{ confirm
         'Public applications do not start production automatically. Confirm fit and payment, then click Run production in the dashboard.',
       ].join('\n'),
       idempotencyKey: `afterword-intake-operator-${project.id}`,
-    });
-  }
-  return { confirmation: true, operator: Boolean(config.intakeNotifyTo) };
+    }) : undefined;
+  const [client, alert] = await Promise.allSettled([confirmation, operator ?? Promise.resolve()]);
+  for (const result of [client, alert]) if (result.status === 'rejected') console.error('Application email failed:', result.reason);
+  return {
+    confirmation: client.status === 'fulfilled' ? 'sent' : 'failed',
+    operator: !operator ? 'off' : alert.status === 'fulfilled' ? 'sent' : 'failed',
+  };
 }
+
+const START_LABELS = { 'this-month': 'This month', 'next-month': 'Next month', exploring: 'Just exploring' } as const;
 
 /** Best-effort operator alert; silently skipped when email is not configured. */
 export async function notifyOperator(subject: string, lines: string[], idempotencyKey: string): Promise<boolean> {
