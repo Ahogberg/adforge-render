@@ -38,7 +38,7 @@ async function reviewProject() {
     companyName: 'Pay Advisory', contactName: 'Sam Lee', contactEmail: 'sam@example.com', website: 'https://example.com',
     sourceType: 'podcast', transcript: '[00:00] Sam: Pricing changes fail in the handover.', audience: 'Partners', offer: 'Advice', callToAction: 'Reply',
   }), 'demo');
-  return projects.update(project.id, { status: 'client-review', bundle: bundle(), quality: { score: 100, checks: [], blockers: [] } });
+  return projects.update(project.id, { status: 'client-review', bundle: bundle(), quality: { score: 100, checks: [], blockers: [] }, artifacts: { pdf: '/x/guide.pdf', landingPage: '/x/landing.html', deliveryZip: '/x/z.zip' } });
 }
 
 describe('Stripe signatures', () => {

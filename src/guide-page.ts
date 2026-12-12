@@ -25,9 +25,12 @@ export function uniqueGuideSlug(project: Project, projects: Project[]): string {
   return slug;
 }
 
-/** The hosted page goes live once the client has paid, and comes down if the campaign is deleted. */
+/**
+ * The hosted page (and its PDF and sign-up form) goes public only when the client has both paid
+ * and approved the campaign. Payment alone is not a decision to publish. A full refund takes it down.
+ */
 export function guidePageLive(project: Project | undefined): project is Project & { artifacts: ProjectArtifacts } {
-  return Boolean(project?.paidAt && project.artifacts?.landingPage);
+  return Boolean(project?.paidAt && project.approvedAt && project.status === 'approved' && !project.refundedAt && project.artifacts?.landingPage);
 }
 
 /** Files the hosted page may serve, by base name. Everything else in the project directory stays private. */

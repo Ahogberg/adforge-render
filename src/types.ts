@@ -31,6 +31,7 @@ export const intakeSchema = z.object({
   referral: z.string().trim().max(100).optional().default(''),
   expertName: z.string().trim().max(120).optional().default(''),
   voiceExamples: z.string().trim().max(15_000).optional().default(''),
+  startTiming: z.enum(['this-month', 'next-month', 'exploring']).optional(),
 });
 
 export const sourceReferenceSchema = z.object({
@@ -262,9 +263,19 @@ export interface Project {
   stripeSubscriptionId?: string;
   membershipStartedAt?: string;
   membershipEndedAt?: string;
+  /** The pilot's Stripe PaymentIntent, so a refund can be matched to the project. */
+  stripePaymentIntentId?: string;
+  /** Set when the pilot payment was refunded in full; the hosted guide page comes down. */
+  refundedAt?: string;
+  /** Stripe event ids already applied to this project (newest last, capped), so replays are ignored. */
+  stripeEventIds?: string[];
+  /** Whether the application emails went out, per recipient. */
+  applicationEmails?: { confirmation: EmailDelivery; operator: EmailDelivery };
   error?: string;
   mode: 'live' | 'demo';
 }
+
+export type EmailDelivery = 'sent' | 'failed' | 'off';
 
 export const prospectStatusSchema = z.enum([
   'imported',

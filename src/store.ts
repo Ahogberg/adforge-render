@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
-import type { Intake, Project, ProjectEvent, ProjectStatus } from './types.js';
+import type { GuideLead, Intake, Project, ProjectEvent, ProjectStatus } from './types.js';
 
 interface StoreShape { projects: Project[] }
 
@@ -27,14 +27,17 @@ export class ProjectStore {
   }
 
   private async mutate<T>(callback: (data: StoreShape) => T): Promise<T> {
-    let result!: T;
-    this.writeChain = this.writeChain.then(async () => {
+    // Each write runs after the previous one has settled, failed or not: one failed update
+    // (say, of a project that does not exist) must not block every later write in the process.
+    // The caller still gets its own error.
+    const run = this.writeChain.catch(() => undefined).then(async () => {
       const data = await this.read();
-      result = callback(data);
+      const result = callback(data);
       await this.write(data);
+      return result;
     });
-    await this.writeChain;
-    return result;
+    this.writeChain = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   async list(): Promise<Project[]> {
@@ -64,6 +67,22 @@ export class ProjectStore {
       Object.assign(project, patch, { updatedAt: new Date().toISOString() });
       if (event) project.events.push({ id: randomUUID(), at: new Date().toISOString(), ...event });
       return project;
+    });
+  }
+
+  /**
+   * Adds a guide sign-up unless the address is already on the list. The duplicate check and the
+   * append happen inside one write, so two sign-ups at the same moment both survive.
+   */
+  async addLead(id: string, lead: GuideLead): Promise<{ added: boolean; total: number }> {
+    return this.mutate((data) => {
+      const project = data.projects.find((item) => item.id === id);
+      if (!project) throw new Error('Project not found');
+      const leads = project.leads ?? [];
+      if (leads.some((item) => item.email === lead.email)) return { added: false, total: leads.length };
+      project.leads = [...leads, lead];
+      project.updatedAt = new Date().toISOString();
+      return { added: true, total: project.leads.length };
     });
   }
 

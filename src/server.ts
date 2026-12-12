@@ -18,9 +18,9 @@ import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
 import { previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
-import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, reviewAssetFiles } from './review.js';
+import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
 import { ProjectStore } from './store.js';
-import { createCheckout, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
+import { createCheckout, paymentIntentOf, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
 import { clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
@@ -59,7 +59,9 @@ export async function createApp() {
       return response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid webhook' });
     }
     const projectId = projectIdOf(event);
-    const project = projectId ? await store.get(projectId) : undefined;
+    const paymentIntent = paymentIntentOf(event);
+    const project = projectId ? await store.get(projectId)
+      : paymentIntent ? (await store.list()).find((item) => item.stripePaymentIntentId === paymentIntent) : undefined;
     if (!project) return response.json({ received: true });
     const update = paymentUpdate(event, project);
     if (!update) return response.json({ received: true });
@@ -90,6 +92,7 @@ export async function createApp() {
     // and the writer falls back to demo output only if no OpenAI key is configured at that moment.
     let project = await store.create(intake, 'live');
     if (request.file) project = await store.update(project.id, { sourceFile: request.file.path });
+    else if (!project.transcript) project = await store.update(project.id, {}, { type: 'note', message: 'No recording or transcript yet. Add one with "Add source" before asking for payment or running production.' });
     project = await linkReferral(project);
     // Public applications wait for the operator to confirm fit and payment before any paid
     // production runs. Only the authenticated dashboard starts production immediately.
@@ -98,7 +101,7 @@ export async function createApp() {
       await store.setStatus(project.id, 'queued', 8, 'Project queued by operator');
       pipeline.enqueue(project.id);
     }
-    void sendApplicationEmails(project).catch((error: unknown) => console.error('Application email failed:', error));
+    void recordApplicationEmails(project);
     response.status(202).json(operator
       ? { projectId: project.id, status: 'queued', reviewUrl: `${config.publicUrl}/review/${project.reviewToken}` }
       : { projectId: project.id, status: 'received' });
@@ -106,8 +109,14 @@ export async function createApp() {
 
   app.get('/review/:token', asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
-    if (!project || !project.bundle || !project.quality) return response.status(404).send('Review is not available yet.');
-    response.type('html').send(renderReviewPage(project));
+    if (!project) return response.status(404).send('Review is not available.');
+    const payment = paymentReturn(request);
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Robots-Tag', 'noindex');
+    // Only a version that passed the quality gate is ever shown. Before one exists the link still
+    // works, as a status page, so a client coming back from Stripe never sees an error.
+    if (!reviewAvailable(project)) return response.type('html').send(renderStatusPage(project, payment));
+    response.type('html').send(renderReviewPage(project, payment));
   }));
 
   app.get('/review/:token/leads.csv', asyncHandler(async (request, response) => {
@@ -119,7 +128,7 @@ export async function createApp() {
   }));
   app.get('/review/:token/assets/:name', asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
-    const file = reviewAssetFiles(project?.artifacts, Boolean(project?.paidAt)).find((candidate) => path.basename(candidate) === request.params.name);
+    const file = reviewAssetFiles(reviewAvailable(project) ? project.artifacts : undefined, Boolean(project?.paidAt)).find((candidate) => path.basename(candidate) === request.params.name);
     if (!file) return response.status(404).send('Not found');
     response.setHeader('Cache-Control', 'private, max-age=300');
     response.setHeader('X-Robots-Tag', 'noindex');
@@ -159,12 +168,11 @@ export async function createApp() {
     const lead = parseLead(request.body);
     if (!lead) return response.status(400).send(successPage('Check your details', 'Please go back and enter your first name and a valid email address.'));
     if ('spam' in lead) return response.type('html').send(thanksPage(project, 'there'));
-    const known = project.leads?.some((item) => item.email === lead.email);
-    if (!known) {
-      await store.update(project.id, { leads: [...(project.leads ?? []), { ...lead, at: new Date().toISOString() }] });
+    const { added, total } = await store.addLead(project.id, { ...lead, at: new Date().toISOString() });
+    if (added) {
       void notifyOperator(`New guide sign-up · ${project.intake.companyName}`, [
         `${lead.firstName} <${lead.email}> downloaded "${project.bundle?.title ?? 'the guide'}".`,
-        `Total sign-ups: ${(project.leads?.length ?? 0) + 1}`,
+        `Total sign-ups: ${total}`,
       ], `afterword-lead-${project.id}-${lead.email}`).catch((error: unknown) => console.error('Lead notification failed:', error));
     }
     response.type('html').send(thanksPage(project, lead.firstName));
@@ -174,6 +182,11 @@ export async function createApp() {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
     if (!project) return response.status(404).send('Not found');
     const plan: Plan = request.query.plan === 'membership' ? 'membership' : 'pilot';
+    // Payment is asked for only once there is something real to deliver from: a version that passed
+    // review, or at least the recording or transcript on the project.
+    if (plan === 'pilot' && !project.paidAt && !reviewAvailable(project) && !hasSource(project)) {
+      return response.status(409).send(successPage('One step before payment', 'We need the recording or a transcript of your episode first. Reply to our email with it and we will send the payment link once it is in.'));
+    }
     if (plan === 'pilot' && project.paidAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
     if (plan === 'membership' && project.membershipStartedAt && !project.membershipEndedAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
     try {
@@ -365,9 +378,24 @@ export async function createApp() {
   }));
   app.post('/api/projects/:id/run', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
+    const project = await store.get(id);
+    if (!project) return response.status(404).json({ error: 'Project not found' });
+    if (project.mode !== 'demo' && !hasSource(project)) return response.status(409).json({ error: 'Add the recording or a transcript first (POST /api/projects/:id/source), then run production.' });
     await store.setStatus(id, 'queued', 8, 'Project queued by operator');
     pipeline.enqueue(id);
     response.status(202).json({ status: 'queued' });
+  }));
+  // Adds the recording (multipart sourceFile) or a transcript to an existing application, so a public
+  // application that came in with only a podcast link can be completed on the same project.
+  app.post('/api/projects/:id/source', upload.single('sourceFile'), asyncHandler(async (request, response) => {
+    const id = param(request, 'id');
+    const project = await store.get(id);
+    if (!project) return response.status(404).json({ error: 'Project not found' });
+    if (['queued', 'transcribing', 'extracting', 'writing', 'quality-check', 'rendering'].includes(project.status)) return response.status(409).json({ error: 'The project is in production right now' });
+    const transcript = typeof request.body?.transcript === 'string' ? request.body.transcript.trim().slice(0, 250_000) : '';
+    if (!request.file && transcript.length < 200) return response.status(400).json({ error: 'Upload the recording as sourceFile, or send a transcript of at least 200 characters' });
+    const patch: Partial<Project> = request.file ? { sourceFile: request.file.path, transcript: '' } : { transcript };
+    response.json(await store.update(id, patch, { type: 'note', message: request.file ? 'Recording added by operator' : 'Transcript added by operator' }));
   }));
   app.post('/api/projects/:id/mark-paid', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
@@ -409,6 +437,30 @@ export async function createApp() {
     response.status(status).json({ error: message });
   });
   return app;
+}
+
+function hasSource(project: Project): boolean {
+  return Boolean(project.transcript?.trim() || project.sourceFile);
+}
+
+function paymentReturn(request: Request): PaymentReturn {
+  const paid = request.query.paid;
+  if (paid === 'pilot' || paid === 'membership') return paid;
+  return request.query.payment === 'cancelled' ? 'cancelled' : undefined;
+}
+
+/** Sends both application emails and records on the project which ones went out. */
+async function recordApplicationEmails(project: Project): Promise<void> {
+  try {
+    const result = await sendApplicationEmails(project);
+    const failed = Object.entries(result).filter(([, value]) => value === 'failed').map(([key]) => key);
+    await store.update(project.id, { applicationEmails: result }, {
+      type: failed.length ? 'error' : 'note',
+      message: `Application emails: confirmation ${result.confirmation}, operator alert ${result.operator}${failed.length ? ' (check the address and the email service)' : ''}`,
+    });
+  } catch (error) {
+    console.error('Application email failed:', error);
+  }
 }
 
 function isOperator(request: Request): boolean {

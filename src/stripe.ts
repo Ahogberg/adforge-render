@@ -28,7 +28,7 @@ export async function createCheckout(project: Project, plan: Plan): Promise<stri
     'line_items[0][price]': price,
     'line_items[0][quantity]': '1',
     success_url: `${reviewUrl}?paid=${plan}`,
-    cancel_url: reviewUrl,
+    cancel_url: `${reviewUrl}?payment=cancelled`,
     client_reference_id: project.id,
     'metadata[projectId]': project.id,
     'metadata[plan]': plan,
@@ -79,29 +79,65 @@ export function verifyStripeEvent(rawBody: Buffer, header: string | undefined, s
   return JSON.parse(rawBody.toString('utf8')) as StripeEvent;
 }
 
+/** How many applied Stripe event ids a project remembers. */
+const EVENT_MEMORY = 50;
+
 /** The project change a Stripe event implies, or undefined when the event does not concern a project. */
 export function paymentUpdate(event: StripeEvent, project: Project): { patch: Partial<Project>; message: string } | undefined {
+  // Stripe retries and can deliver events late or twice: an event that was already applied changes nothing.
+  if (project.stripeEventIds?.includes(event.id)) return undefined;
+  const change = eventChange(event, project);
+  if (!change) return undefined;
+  change.patch.stripeEventIds = [...(project.stripeEventIds ?? []), event.id].slice(-EVENT_MEMORY);
+  return change;
+}
+
+function eventChange(event: StripeEvent, project: Project): { patch: Partial<Project>; message: string } | undefined {
   const object = event.data.object;
   const now = new Date().toISOString();
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     if (object.payment_status !== 'paid' && object.payment_status !== 'no_payment_required') return undefined;
     const plan = (object.metadata?.plan === 'membership' ? 'membership' : 'pilot') as Plan;
+    const subscription = typeof object.subscription === 'string' ? object.subscription : undefined;
+    // A late copy of the checkout that started a membership which has since ended must not restart it.
+    if (plan === 'membership' && project.membershipEndedAt && subscription && subscription === project.stripeSubscriptionId) return undefined;
     const patch: Partial<Project> = {
       paidAt: project.paidAt ?? now,
       paidPlan: plan === 'membership' ? 'membership' : (project.paidPlan ?? 'pilot'),
       stripeCustomerId: typeof object.customer === 'string' ? object.customer : project.stripeCustomerId,
     };
+    if (plan === 'pilot' && typeof object.payment_intent === 'string') patch.stripePaymentIntentId = object.payment_intent;
     if (plan === 'membership') {
-      patch.stripeSubscriptionId = typeof object.subscription === 'string' ? object.subscription : project.stripeSubscriptionId;
+      // The same subscription confirmed twice keeps its original start.
+      const sameRunning = subscription && subscription === project.stripeSubscriptionId && project.membershipStartedAt && !project.membershipEndedAt;
+      if (sameRunning) return { patch, message: 'Membership payment confirmed again by Stripe (no change)' };
+      patch.stripeSubscriptionId = subscription ?? project.stripeSubscriptionId;
       patch.membershipStartedAt = now;
       patch.membershipEndedAt = undefined;
     }
     return { patch, message: plan === 'membership' ? 'Membership started through Stripe' : 'Pilot paid through Stripe; review page downloads unlocked' };
   }
   if (event.type === 'customer.subscription.deleted' && object.id === project.stripeSubscriptionId) {
+    if (project.membershipEndedAt) return undefined;
     return { patch: { membershipEndedAt: now }, message: 'Membership cancelled in Stripe' };
   }
+  if (event.type === 'charge.refunded' && chargeBelongsTo(object, project)) {
+    if (object.refunded !== true) return { patch: {}, message: 'Part of the payment was refunded in Stripe; the guide page stays up' };
+    if (project.refundedAt) return undefined;
+    return { patch: { refundedAt: now }, message: 'Payment refunded in Stripe; the hosted guide page is taken down' };
+  }
   return undefined;
+}
+
+function chargeBelongsTo(charge: Record<string, unknown> & { metadata?: Record<string, string> }, project: Project): boolean {
+  if (charge.metadata?.projectId === project.id) return true;
+  return Boolean(project.stripePaymentIntentId && charge.payment_intent === project.stripePaymentIntentId);
+}
+
+/** For a refund without project metadata: the PaymentIntent it refunds, to look the project up by. */
+export function paymentIntentOf(event: StripeEvent): string | undefined {
+  const value = event.data.object.payment_intent;
+  return event.type === 'charge.refunded' && typeof value === 'string' ? value : undefined;
 }
 
 /** Finds the project id carried on a Stripe event. */
