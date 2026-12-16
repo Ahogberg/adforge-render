@@ -14,6 +14,22 @@ export function outreachSendsAutomatically(): boolean {
   return Boolean(config.outreachViaResend && config.resendKey && config.outreachFrom);
 }
 
+export function firstContact(prospect: Prospect, observation: string): ComposedOutreach {
+  const { contactName, contactEmail, sourceTitle } = prospect.input;
+  const name = contactName.trim().split(/\s+/)[0];
+  return {
+    to: contactEmail,
+    subject: 'An idea for ' + sourceTitle,
+    body: [
+      name ? 'Hi ' + name + ',' : 'Hi,',
+      observation,
+      'I’d like to turn that into a short guide for your audience. May I send you an outline here?',
+      'Andreas Högberg\nAfterword · Editorial services\n' + config.postalAddress,
+      'Commercial offer. Reply “no” to opt out.',
+    ].join('\n\n'),
+  };
+}
+
 export function composeOutreach(prospect: Prospect): ComposedOutreach {
   if (!prospect.preview) throw new Error('Generate a Campaign Preview before outreach');
   const previewUrl = `${config.previewBaseUrl}/${prospect.previewToken}`;
@@ -21,7 +37,7 @@ export function composeOutreach(prospect: Prospect): ComposedOutreach {
   return {
     to: prospect.input.contactEmail,
     subject: prospect.preview.outreachSubject,
-    body: `${prospect.preview.outreachBody}\n\nCampaign Preview: ${previewUrl}\n\nIf this is not relevant, opt out here: ${unsubscribeUrl}`,
+    body: `${prospect.preview.outreachBody}\n\nCampaign Preview: ${previewUrl}\n\nAfterword · Commercial offer\n${config.postalAddress || "[Add your physical postal address]"}\nIf this is not relevant, opt out here: ${unsubscribeUrl}`,
   };
 }
 
@@ -34,6 +50,9 @@ export function assertSendable(prospect: Prospect): void {
 
 export async function sendProspectEmail(prospect: Prospect): Promise<SendResult> {
   assertSendable(prospect);
+  if (!config.postalAddress && (prospect.mode === 'live' || outreachSendsAutomatically())) {
+    throw new Error('Set ADFORGE_POSTAL_ADDRESS before outreach');
+  }
   const email = composeOutreach(prospect);
   if (!outreachSendsAutomatically()) return { dryRun: true, email };
 

@@ -33,6 +33,7 @@ export const config = {
   maxConcurrentJobs: Math.max(1, integer(process.env.ADFORGE_JOB_CONCURRENCY, 1)),
   maxConcurrentProspects: Math.max(1, integer(process.env.ADFORGE_PROSPECT_CONCURRENCY, 2)),
   resendKey: process.env.RESEND_API_KEY || '',
+  postalAddress: process.env.ADFORGE_POSTAL_ADDRESS?.trim() || '',
   outreachFrom: process.env.ADFORGE_OUTREACH_FROM || '',
   // Off by default: cold outreach goes out manually from a warmed outreach mailbox.
   outreachViaResend: process.env.ADFORGE_OUTREACH_VIA_RESEND === 'true',

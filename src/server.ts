@@ -13,14 +13,14 @@ import { rememberApproval, rememberRevision } from './memory.js';
 import { config } from './config.js';
 import { guidePageAsset, guidePageLive, guidePdfName, parseLead, thanksPage } from './guide-page.js';
 import { notifyOperator, sendApplicationEmails } from './notifications.js';
-import { assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
+import { firstContact, assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
 import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
 import { previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
 import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
 import { ProjectStore } from './store.js';
-import { createCheckout, paymentIntentOf, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
+import { paymentsEnabled, createCheckout, paymentIntentOf, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
 import { clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
@@ -94,17 +94,9 @@ export async function createApp() {
     if (request.file) project = await store.update(project.id, { sourceFile: request.file.path });
     else if (!project.transcript) project = await store.update(project.id, {}, { type: 'note', message: 'No recording or transcript yet. Add one with "Add source" before asking for payment or running production.' });
     project = await linkReferral(project);
-    // Public applications wait for the operator to confirm fit and payment before any paid
-    // production runs. Only the authenticated dashboard starts production immediately.
-    const operator = isOperator(request);
-    if (operator) {
-      await store.setStatus(project.id, 'queued', 8, 'Project queued by operator');
-      pipeline.enqueue(project.id);
-    }
-    void recordApplicationEmails(project);
-    response.status(202).json(operator
-      ? { projectId: project.id, status: 'queued', reviewUrl: `${config.publicUrl}/review/${project.reviewToken}` }
-      : { projectId: project.id, status: 'received' });
+    // Operator-created projects can be private samples. Never email the prospect on creation.
+    if (!isOperator(request)) void recordApplicationEmails(project);
+    response.status(202).json({ projectId: project.id, status: 'received' });
   }));
 
   app.get('/review/:token', asyncHandler(async (request, response) => {
@@ -186,6 +178,9 @@ export async function createApp() {
     // review, or at least the recording or transcript on the project.
     if (plan === 'pilot' && !project.paidAt && !reviewAvailable(project) && !hasSource(project)) {
       return response.status(409).send(successPage('One step before payment', 'We need the recording or a transcript of your episode first. Reply to our email with it and we will send the payment link once it is in.'));
+    }
+    if (project.refundedAt || (plan === 'membership' && (!project.paidAt || project.status !== 'approved'))) {
+      return response.status(409).send('This payment is unavailable. Please contact Afterword.');
     }
     if (plan === 'pilot' && project.paidAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
     if (plan === 'membership' && project.membershipStartedAt && !project.membershipEndedAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
@@ -315,6 +310,27 @@ export async function createApp() {
     await store.update(project.id, { prospectId: id }, { type: 'note', message: `Used as the Campaign Preview sample for ${prospect.input.companyName}` });
     response.json(await prospectStore.update(id, { sampleProjectId: project.id }, { type: 'note', message: `Real sample attached to the Campaign Preview (project ${project.id.slice(0, 8)})` }));
   }));
+  // Operator-only. The first message never goes through a mail provider.
+  app.post('/api/prospects/:id/intro', asyncHandler(async (request, response) => {
+    const item = await prospectStore.get(param(request, 'id'));
+    if (!item) return response.status(404).json({ error: 'Prospect not found' });
+    if (!item.input.contactEmail || item.sentAt || item.firstContactAt ||
+        !['imported', 'preview-ready', 'failed'].includes(item.status) ||
+        await prospectStore.isSuppressed(item.input.contactEmail)) {
+      return response.status(409).json({ error: 'Missing email, already contacted or opted out' });
+    }
+    if (!config.postalAddress) return response.status(409).json({ error: 'Set ADFORGE_POSTAL_ADDRESS before outreach' });
+    const text = String(request.body.observation || '').trim();
+    const email = firstContact(item, text);
+    if (text.length < 15 || text.length > 500 || /https?:|www\.|\b[a-z0-9-]+\.[a-z]{2,}\b/i.test(email.subject + ' ' + email.body)) {
+      return response.status(400).json({ error: 'Use a specific observation (15–500 characters) without links. Check the episode title too.' });
+    }
+    if (request.body.confirm !== true) return response.json({ email });
+    const firstContactAt = new Date().toISOString();
+    await prospectStore.update(item.id, { firstContactAt }, { type: 'note', message: 'First contact sent manually: ' + text });
+    response.json({ firstContactAt });
+  }));
+
   app.post('/api/prospects/:id/approve', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
     const prospect = await prospectStore.get(id);
@@ -370,6 +386,20 @@ export async function createApp() {
   }));
 
   app.use('/api/projects', operatorOnly);
+  app.get('/api/projects/settings', (_request, response) => response.json({
+    pilot: paymentsEnabled('pilot'), membership: paymentsEnabled('membership'),
+    coupon: Boolean(config.stripePilotCreditCoupon), postal: Boolean(config.postalAddress),
+    base: config.publicUrl.replace(/\/$/, ''),
+  }));
+  app.post('/api/projects/:id/review-sent', asyncHandler(async (request, response) => {
+    const project = await store.get(param(request, 'id'));
+    if (!project || !project.paidAt || project.refundedAt || !reviewAvailable(project)) {
+      return response.status(409).json({ error: 'A paid, finished campaign is required' });
+    }
+    if (project.reviewSentAt) return response.json(project);
+    response.json(await store.update(project.id, { reviewSentAt: new Date().toISOString() },
+      { type: 'note', message: 'Operator confirmed first review link sent' }));
+  }));
   app.get('/api/projects', asyncHandler(async (_request, response) => response.json(await store.list())));
   app.get('/api/projects/:id', asyncHandler(async (request, response) => {
     const project = await store.get(param(request, 'id'));
@@ -381,7 +411,12 @@ export async function createApp() {
     const project = await store.get(id);
     if (!project) return response.status(404).json({ error: 'Project not found' });
     if (project.mode !== 'demo' && !hasSource(project)) return response.status(409).json({ error: 'Add the recording or a transcript first (POST /api/projects/:id/source), then run production.' });
-    await store.setStatus(id, 'queued', 8, 'Project queued by operator');
+    const sample = request.body?.sample === true;
+    if (project.refundedAt || (project.mode !== 'demo' && !project.paidAt && !sample)) {
+      return response.status(409).json({ error: 'Confirm payment or explicitly select a private sample' });
+    }
+    if (!['intake', 'failed'].includes(project.status)) return response.status(409).json({ error: 'Project already started' });
+    await store.setStatus(id, 'queued', 8, sample ? 'Private sample queued by operator' : 'Project queued by operator');
     pipeline.enqueue(id);
     response.status(202).json({ status: 'queued' });
   }));
@@ -399,8 +434,11 @@ export async function createApp() {
   }));
   app.post('/api/projects/:id/mark-paid', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
-    if (!(await store.get(id))) return response.status(404).json({ error: 'Project not found' });
-    response.json(await store.update(id, { paidAt: new Date().toISOString() }, { type: 'note', message: 'Payment received; review page downloads unlocked' }));
+    const project = await store.get(id);
+    if (!project) return response.status(404).json({ error: 'Project not found' });
+    if (project.refundedAt || (!hasSource(project) && !reviewAvailable(project))) return response.status(409).json({ error: 'Check the source and refund status' });
+    if (project.paidAt) return response.json(project);
+    response.json(await store.update(id, { paidPlan: 'pilot', paidAt: new Date().toISOString() }, { type: 'note', message: 'Payment received; review page downloads unlocked' }));
   }));
   app.post('/api/projects/:id/approve', asyncHandler(async (request, response) => {
     const approved = await store.update(param(request, 'id'), { status: 'approved', approvedAt: new Date().toISOString() }, { type: 'approval', message: 'Campaign approved by operator' });

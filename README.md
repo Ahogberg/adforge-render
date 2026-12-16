@@ -56,7 +56,7 @@ For live projects, set `OPENAI_API_KEY`. The content and transcription model nam
 
 ## API flow
 
-1. `POST /api/intake` accepts the customer brief and optional `sourceFile`. Public applications are stored with status `intake` and do not start paid production or return the review link; the operator confirms fit and payment and clicks **Run production**. Intakes submitted from the authenticated dashboard start immediately. A `referral` field carrying a Campaign Preview token links the application to its prospect.
+1. `POST /api/intake` accepts the customer brief and optional `sourceFile`. Public applications are stored with status `intake` and do not start paid production or return the review link; the operator confirms fit and payment and clicks **Run production**. Operator-created intakes also wait and do not send application mail. Explicitly select a private sample to start unpaid production with a source (POST /api/projects/:id/run with {"sample":true}). A `referral` field carrying a Campaign Preview token links the application to its prospect.
 2. The in-process queue transcribes, extracts brand signals, writes, checks, and renders. If the quality gate fails (for example a quote that cannot be found in the transcript), the draft is rewritten once with the failed checks as editor notes before the project fails. Guide sections that overflow an A4 page continue on a new page.
    Writing runs in stages: extract ideas and verbatim quotes from the full transcript, choose one thesis and plan, write the guide, derive the LinkedIn posts, emails, and landing copy from the guide in the expert's first-person voice, then an editor pass. A failed quality gate triggers one targeted repair pass instead of a full rewrite.
 3. `GET /review/:token` gives the client a private review page showing the guide, all eight LinkedIn posts, the three emails, and the landing-page copy.
@@ -120,3 +120,11 @@ The renderer validates fixed-page overflow before creating a PDF. Remote brand e
 The original proof-of-concept server and fixed templates are preserved under `legacy/`; they are not part of the production build.
 
 Do not expose the operator dashboard publicly without TLS and a strong key. Configure CORS to the exact marketing-site origin and back up the three persistent data directories.
+
+## Pilot launch checklist
+
+- Set ADFORGE_POSTAL_ADDRESS to a valid physical business address before using outreach. Verify the sender and reply inbox. Use **Draft first email** on an imported prospect and enter a verified observation. Review and send the link-free introduction manually. Confirm only after sending. Record objections with **Do not contact**. Generate and approve the separate Campaign Preview after interest.
+- Check ADFORGE_PUBLIC_URL against the deployed engine. The desk reports configuration presence only. Use a test environment to confirm STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PILOT (USD 500 once) and STRIPE_PRICE_MEMBERSHIP (USD 1,500 monthly). Verify the signed webhook updates the right project.
+- Add a recording or transcript. Copy the pilot checkout link or open a draft in the local email client. Only use **Confirm external payment** after confirming receipt outside Checkout. For unpaid previews use the separate sample action. A private sample consumes production credits.
+- Check the campaign and send the review link manually. Click **Mark review link sent** immediately after sending. This first timestamp is permanent across revisions. Configure STRIPE_PILOT_CREDIT_COUPON only after testing a one-time USD 500 discount on the membership product. The credit applies when checkout is opened during the next 14 days. Confirm USD 1,000 initially and USD 1,500 on renewal in Stripe. No coupon means no advertised credit in the review.
+- Confirm approval, lead collection, file delivery, cancellation and full refund in test mode. Verify persistent storage survives restart. Repeat-member work still requires manual account checks.

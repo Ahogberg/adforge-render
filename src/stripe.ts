@@ -13,9 +13,19 @@ export function paymentsEnabled(plan?: Plan): boolean {
 
 /** Which plan the review page offers next: the pilot until something is paid, then the membership. */
 export function nextPlan(project: Project): Plan | undefined {
+  if (project.refundedAt) return undefined;
   if (project.membershipStartedAt && !project.membershipEndedAt) return undefined;
   if (!project.paidAt) return paymentsEnabled('pilot') ? 'pilot' : undefined;
   return paymentsEnabled('membership') ? 'membership' : undefined;
+}
+
+// The first handoff starts the clock. Revisions never reset the credit.
+export function pilotCredit(project: Project, now = Date.now()): string | undefined {
+  if (!project.paidAt || project.paidPlan !== 'pilot' || project.refundedAt ||
+      project.membershipStartedAt || !project.reviewSentAt || !config.stripePilotCreditCoupon) return;
+  const start = Date.parse(project.reviewSentAt);
+  const end = start + 14 * 86400000;
+  if (start <= now && now < end) return new Date(end).toISOString();
 }
 
 /** Creates a Stripe Checkout Session and returns its hosted URL. */
@@ -42,7 +52,7 @@ export async function createCheckout(project: Project, plan: Plan): Promise<stri
     form.set('invoice_creation[enabled]', 'true');
   } else {
     form.set('subscription_data[metadata][projectId]', project.id);
-    if (config.stripePilotCreditCoupon && project.paidPlan === 'pilot') form.set('discounts[0][coupon]', config.stripePilotCreditCoupon);
+    if (pilotCredit(project)) form.set('discounts[0][coupon]', config.stripePilotCreditCoupon);
     else form.set('allow_promotion_codes', 'true');
   }
   const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {

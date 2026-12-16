@@ -15,7 +15,8 @@ async function api(path, options = {}) {
 async function load() {
   try {
     const health = await api('/health');
-    $('#engine-mode').textContent = `${health.mode} AI · ${health.outreach} outreach`;
+    state.settings = await api('/api/projects/settings');
+    $('#engine-mode').textContent = `${health.mode} AI · ${health.outreach} outreach · Stripe pilot ${state.settings.pilot ? "configured" : "off"} · membership ${state.settings.membership ? "configured" : "off"} · coupon ${state.settings.coupon ? "set" : "off"} · postal address ${state.settings.postal ? "set" : "missing"}`;
     [state.projects, state.prospects, state.clients] = await Promise.all([api('/api/projects'), api('/api/prospects'), api('/api/clients')]);
     const list = currentList();
     if (!state.selected || !list.some((item) => item.id === state.selected)) state.selected = list[0]?.id || null;
@@ -81,6 +82,13 @@ function renderProspectDetail(item) {
 
 function prospectActions(item, previewUrl) {
   const actions = [];
+  if (item.input.contactEmail && !['unsubscribed', 'won'].includes(item.status)) {
+    if (item.firstContactAt) actions.push(`<span>First contact sent ${escapeHtml(item.firstContactAt.slice(0, 10))}</span>`);
+    else if (!item.sentAt && ['imported', 'failed', 'preview-ready'].includes(item.status)) {
+      actions.push(`<button data-intro="${item.id}">Draft first email</button>`);
+    }
+    actions.push(`<button data-stop="${item.id}">Do not contact</button>`);
+  }
   if (!['sent', 'won', 'unsubscribed'].includes(item.status)) actions.push(`<button data-generate="${item.id}">${item.preview ? 'Regenerate' : 'Generate preview'}</button>`);
   if (item.preview) actions.push(`<a href="${previewUrl}" target="_blank">Open Campaign Preview</a>`);
   if (item.preview) {
@@ -124,7 +132,8 @@ function renderProjectDetail(item) {
   const START = { 'this-month': 'This month', 'next-month': 'Next month', exploring: 'Just exploring' };
   const mails = item.applicationEmails;
   const intakeCards = `<div class="info-card"><span>Recording</span><strong>${item.sourceFile ? 'Uploaded' : (item.transcript || '').trim() ? 'Transcript' : item.mode === 'demo' ? 'Demo source' : 'Missing: add it before payment'}</strong></div>${item.intake.sourceUrl ? `<div class="info-card"><span>Episode link</span><strong><a href="${escapeHtml(item.intake.sourceUrl)}" target="_blank" rel="noreferrer">Open ↗</a></strong></div>` : ''}${item.intake.episodeTitle ? `<div class="info-card"><span>Chosen episode</span><strong>${escapeHtml(item.intake.episodeTitle)}</strong></div>` : ''}${item.intake.startTiming ? `<div class="info-card"><span>Preferred start</span><strong>${escapeHtml(START[item.intake.startTiming] || item.intake.startTiming)}</strong></div>` : ''}${mails ? `<div class="info-card"><span>Application emails</span><strong>Client ${escapeHtml(mails.confirmation)} · you ${escapeHtml(mails.operator)}</strong></div>` : ''}${item.refundedAt ? '<div class="info-card"><span>Payment</span><strong>Refunded · guide page down</strong></div>' : ''}`;
-  const actions = item.artifacts ? `<a href="/api/projects/${item.id}/download/deliveryZip" data-download>Download bundle</a><a href="/review/${item.reviewToken}" target="_blank">Open client review</a><button class="primary" data-approve-project="${item.id}">Approve</button>${item.paidAt ? '<span class="paid-pill">Paid</span>' : `<button data-mark-paid="${item.id}">Mark paid</button>`}` : `${hasSource ? `<button class="primary" data-run="${item.id}">Run production</button>` : ''}<button${hasSource ? '' : ' class="primary"'} data-add-file="${item.id}">${hasSource ? 'Replace recording' : 'Add recording'}</button><button data-add-transcript="${item.id}">Paste transcript</button>`;
+  const payment = paymentControls(item, hasSource);
+  const actions = payment + (item.artifacts ? `<a href="/api/projects/${item.id}/download/deliveryZip" data-download>Download bundle</a><a href="/review/${item.reviewToken}" target="_blank">Open client review</a><button class="primary" data-approve-project="${item.id}">Approve</button>` : `${hasSource && !item.refundedAt && ['intake', 'failed'].includes(item.status) && (item.paidAt || item.mode === 'demo') ? `<button class="primary" data-run="${item.id}">Run production</button>` : ''}<button${hasSource ? '' : ' class="primary"'} data-add-file="${item.id}">${hasSource ? 'Replace recording' : 'Add recording'}</button><button data-add-transcript="${item.id}">Paste transcript</button>`);
   $('#detail-panel').innerHTML = `<section class="project-detail"><div class="detail-head"><div><span class="overline">${escapeHtml(item.intake.sourceType)}</span><h2>${escapeHtml(item.intake.companyName)}</h2><p>${escapeHtml(item.bundle?.campaignAngle || item.intake.offer)}</p></div><span class="status-pill">${escapeHtml(item.status)}</span></div><div class="stage-track">${[0,1,2,3,4,5].map((index) => `<i class="stage ${index < completed ? 'done' : ''}"></i>`).join('')}</div><div class="detail-grid">${intakeCards}<div class="info-card"><span>Audience</span><strong>${escapeHtml(item.intake.audience)}</strong></div><div class="info-card"><span>Primary CTA</span><strong>${escapeHtml(item.intake.callToAction)}</strong></div><div class="info-card"><span>Quality gate</span><strong>${item.quality ? `${item.quality.score}/100 · ${item.quality.blockers.length ? 'Blocked' : 'Passed'}` : 'Waiting for content'}</strong></div>${item.status === 'intake' ? `<div class="info-card"><span>Next step</span><strong>${hasSource ? 'Confirm fit, then run production' : 'Get the recording or a transcript, then run production'}</strong></div>` : ''}${item.prospectId ? '<div class="info-card"><span>Lead source</span><strong>Campaign Preview outreach</strong></div>' : ''}${quoteCheck ? `<div class="info-card"><span>Quote check</span><strong>${escapeHtml(quoteCheck.detail)}</strong></div>` : ''}<div class="info-card"><span>Production mode</span><strong>${item.mode === 'live' ? 'Live OpenAI pipeline' : 'Deterministic demo'}</strong></div></div>${memoryCard(item)}<div class="deliverables">${deliverables.map(([name,count]) => `<div class="deliverable"><span>${name}</span><b>${count}</b></div>`).join('')}</div><div class="actions">${actions}</div>${art.designSummary ? `<p class="meta-note">Design: ${escapeHtml(art.designSummary)}</p>` : ''}${(art.notes || []).map((note) => `<p class="meta-note warn">${escapeHtml(note)}</p>`).join('')}${item.error ? `<p style="color:var(--red)">${escapeHtml(item.error)}</p>` : ''}</section>`;
   bindProjectActions();
 }
@@ -155,7 +164,26 @@ function lines(value) { return value.split('\n').map((line) => line.trim()).filt
 function renderActivity(item) { $('#activity').innerHTML = item ? [...item.events].reverse().map((event) => `<div class="event ${event.type}"><time>${new Date(event.at).toLocaleString()}</time><p>${escapeHtml(event.message)}</p></div>`).join('') : '<div class="empty">Events appear here.</div>'; }
 function emptyDetail(title, copy) { $('#detail-panel').innerHTML = `<div class="empty-detail"><span class="forge-icon">A</span><h2>${title}</h2><p>${copy}</p></div>`; }
 
+function postJson(path, data) {
+  return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+}
+
 function bindProspectActions() {
+  document.querySelectorAll('[data-intro]').forEach((button) => button.onclick = async () => {
+    const id = button.dataset.intro;
+    const observation = prompt('Write one verified observation from the episode. Mention the episode or timestamp. No links.');
+    if (!observation) return;
+    try {
+      const result = await postJson(`/api/prospects/${id}/intro`, { observation });
+      await showManualSend(id, result.email, observation);
+    } catch (error) { alert(error.message); }
+  });
+  document.querySelectorAll('[data-stop]').forEach((button) => button.onclick = async () => {
+    const value = state.prospects.find(item => item.id === button.dataset.stop)?.input.contactEmail;
+    if (!value || !confirm(`Stop all outreach to ${value}?`)) return;
+    try { await postJson('/api/suppressions', { value }); await load(); }
+    catch (error) { alert(error.message); }
+  });
   document.querySelectorAll('[data-generate]').forEach((button) => button.onclick = () => act(`/api/prospects/${button.dataset.generate}/generate`));
   document.querySelectorAll('[data-approve-prospect]').forEach((button) => button.onclick = () => act(`/api/prospects/${button.dataset.approveProspect}/approve`));
   const setSample = async (id, projectId) => {
@@ -181,7 +209,38 @@ function bindProspectActions() {
   });
 }
 
+function paymentControls(item, hasSource) {
+  if (item.refundedAt || item.mode === 'demo') return '';
+  if (item.paidAt) {
+    const handoff = item.artifacts && !item.reviewSentAt
+      ? `<button data-handoff="${item.id}">Mark review link sent</button>` : '';
+    return `<span class="paid-pill">Paid</span>${handoff}`;
+  }
+  if (!hasSource && !item.artifacts) return '';
+  const token = encodeURIComponent(item.reviewToken);
+  const url = escapeHtml(`${state.settings.base}/pay/${token}?plan=pilot`);
+  const checkout = state.settings.pilot
+    ? `<button data-checkout="${url}">Copy $500 payment link</button>
+       <a href="mailto:${encodeURIComponent(item.intake.contactEmail)}?subject=Afterword%20pilot&amp;body=${encodeURIComponent('Here is your $500 pilot checkout link. Your 72-hour review window starts after payment and complete intake. ' + state.settings.base + '/pay/' + token + '?plan=pilot')}">Draft payment email</a>`
+    : '<span>Stripe pilot not configured</span>';
+  const sample = ['intake', 'failed'].includes(item.status)
+    ? `<button data-sample-run="${item.id}">Run unpaid private sample</button>` : '';
+  return `<span>Awaiting payment</span>${checkout}<button data-mark-paid="${item.id}">Confirm external payment</button>${sample}`;
+}
+
 function bindProjectActions() {
+  document.querySelectorAll('[data-checkout]').forEach(button => button.onclick = async () => {
+    try { await navigator.clipboard.writeText(button.dataset.checkout); button.textContent = 'Copied'; }
+    catch { prompt('Copy this private payment link', button.dataset.checkout); }
+  });
+  document.querySelectorAll('[data-handoff]').forEach(button => button.onclick = () => {
+    if (confirm('Have you sent the first review link? This starts the 14-day credit window.')) return act(`/api/projects/${button.dataset.handoff}/review-sent`);
+  });
+  document.querySelectorAll('[data-sample-run]').forEach(button => button.onclick = async () => {
+    if (!confirm('Produce an unpaid sample? This uses production credits.')) return;
+    try { await postJson(`/api/projects/${button.dataset.sampleRun}/run`, { sample: true }); await load(); }
+    catch (error) { alert(error.message); }
+  });
   document.querySelectorAll('[data-run]').forEach((button) => button.onclick = () => act(`/api/projects/${button.dataset.run}/run`));
   document.querySelectorAll('[data-add-file]').forEach((button) => button.onclick = () => {
     const input = document.createElement('input');
@@ -204,7 +263,7 @@ function bindProjectActions() {
     await load();
   });
   document.querySelectorAll('[data-edit-memory]').forEach((button) => button.onclick = () => openMemory(button.dataset.editMemory));
-  document.querySelectorAll('[data-mark-paid]').forEach((button) => button.onclick = () => act(`/api/projects/${button.dataset.markPaid}/mark-paid`));
+  document.querySelectorAll('[data-mark-paid]').forEach((button) => button.onclick = () => confirm('Have you verified receipt of external payment? This unlocks downloads.') && act(`/api/projects/${button.dataset.markPaid}/mark-paid`));
   document.querySelectorAll('[data-approve-project]').forEach((button) => button.onclick = () => act(`/api/projects/${button.dataset.approveProject}/approve`));
   document.querySelectorAll('[data-download]').forEach((link) => link.onclick = (event) => { event.preventDefault(); fetch(link.href, { headers: { 'x-adforge-key': state.key } }).then((response) => { if (!response.ok) throw new Error('Download failed'); return response.blob(); }).then((blob) => { const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'afterword-delivery.zip'; anchor.click(); URL.revokeObjectURL(url); }); });
 }
@@ -227,12 +286,13 @@ function requestKey(message = '') {
 }
 function escapeHtml(value) { const div = document.createElement('div'); div.textContent = String(value ?? ''); return div.innerHTML; }
 
-async function showManualSend(id, email) {
+async function showManualSend(id, email, observation = "") {
   const form = $('#send-form');
   form.to.value = email.to;
   form.subject.value = email.subject;
   form.body.value = email.body;
   form.dataset.prospectId = id;
+  form.dataset.observation = observation;
   try { await navigator.clipboard.writeText(email.body); } catch { /* clipboard may be blocked; the text stays selectable */ }
   $('#send-dialog').showModal();
 }
@@ -242,7 +302,9 @@ $('#send-form').onsubmit = async (event) => {
   event.preventDefault();
   const id = event.currentTarget.dataset.prospectId;
   try {
-    await api(`/api/prospects/${id}/mark-sent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+    const observation = event.currentTarget.dataset.observation;
+    if (observation) await postJson(`/api/prospects/${id}/intro`, { observation, confirm: true });
+    else await api(`/api/prospects/${id}/mark-sent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
     $('#send-dialog').close();
   } catch (error) { alert(error.message); }
   await load();
@@ -271,7 +333,7 @@ $('#refresh').onclick = load;
 $('#create-demo').onclick = async () => { await api('/api/projects/demo/create', { method: 'POST' }); await load(); };
 $('#demo-prospect').onclick = async () => { const item = await api('/api/prospects/demo/create', { method: 'POST' }); state.selected = item.id; await load(); };
 $('#generate-batch').onclick = async () => { await api('/api/prospects/batch/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }); await load(); };
-$('#intake-form').onsubmit = async (event) => { event.preventDefault(); await submitForm(event, '/api/intake', '#project-dialog', 'Queue project →'); };
+$('#intake-form').onsubmit = async (event) => { event.preventDefault(); await submitForm(event, '/api/intake', '#project-dialog', 'Create project →'); };
 $('#prospect-form').onsubmit = async (event) => { event.preventDefault(); await submitForm(event, '/api/prospects/import', '#prospect-dialog', 'Import prospects →'); };
 
 async function submitForm(event, path, dialogSelector, idleLabel) {

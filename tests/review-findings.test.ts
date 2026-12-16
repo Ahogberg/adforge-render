@@ -98,6 +98,10 @@ describe('source before payment and production', () => {
     await request(app).post(`/api/projects/${project.id}/run`).set('x-adforge-key', KEY).expect(409);
     await request(app).post(`/api/projects/${project.id}/source`).set('x-adforge-key', KEY).send({ transcript: 'too short' }).expect(400);
     const added = await request(app).post(`/api/projects/${project.id}/source`).set('x-adforge-key', KEY).send({ transcript: 'Host: Welcome. '.repeat(30) }).expect(200);
+    await request(app).post(`/api/projects/${project.id}/run`).set('x-adforge-key', KEY).expect(409);
+    await request(app).get(`/pay/${project.reviewToken}?plan=membership`).expect(409);
+    const paid = await request(app).post(`/api/projects/${project.id}/mark-paid`).set('x-adforge-key', KEY).expect(200);
+    expect(paid.body.paidPlan).toBe('pilot');
     expect(added.body.transcript).toContain('Welcome');
     expect(added.body.events.at(-1).message).toContain('Transcript added');
   });

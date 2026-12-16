@@ -259,6 +259,7 @@ export interface Project {
   leads?: GuideLead[];
   /** Set by the operator when payment for this campaign has been received; unlocks downloads on the review page. */
   paidAt?: string;
+  reviewSentAt?: string;
   /** What the client paid through Stripe Checkout; absent when the operator marked the payment by hand. */
   paidPlan?: 'pilot' | 'membership';
   stripeCustomerId?: string;
@@ -359,6 +360,7 @@ export interface Prospect {
   providerMessageId?: string;
   replyNote?: string;
   conversionValue?: number;
+  firstContactAt?: string;
   previewViews?: number;
   previewFirstViewedAt?: string;
   appliedProjectId?: string;

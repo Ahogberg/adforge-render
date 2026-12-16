@@ -2,7 +2,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import Handlebars from 'handlebars';
 import { guidePageLive } from './guide-page.js';
-import { nextPlan } from './stripe.js';
+import { nextPlan, pilotCredit } from './stripe.js';
 import type { Project, ProjectArtifacts, ProjectStatus, VideoArtifact } from './types.js';
 
 /** Revisions per campaign. Unlimited by default (the membership promises unlimited revisions); set ADFORGE_CLIENT_REVISION_ROUNDS to cap it. */
@@ -42,10 +42,11 @@ export function reviewAssetFiles(artifacts: ProjectArtifacts | undefined, paid =
 function payOffer(project: Project) {
   const plan = nextPlan(project);
   if (!plan || (plan === 'membership' && project.status !== 'approved')) return undefined;
+  const expires = pilotCredit(project);
   const url = `/pay/${encodeURIComponent(project.reviewToken)}?plan=${plan}`;
   return plan === 'pilot'
     ? { eyebrow: 'Afterword pilot · $500', text: 'Pay for the pilot to unlock the final files: the guide PDF, carousel, clips and calendar. Your money back if you would not publish it.', label: 'Pay $500 and unlock the files', url }
-    : { eyebrow: 'Every episode, one at a time', text: 'Send your next episode whenever it is out. Each campaign comes back within 72 hours, with unlimited revisions. Cancel anytime.', label: 'Start the membership · $1,500/month', url };
+    : { eyebrow: 'Every episode, one at a time', text: expires ? `Your $500 pilot credit applies if you open checkout before ${expires.slice(0, 16).replace('T', ' ')} UTC. First month $1,000, then $1,500/month. Cancel anytime.` : 'Send your next episode whenever it is out. Each campaign comes back within 72 hours, with unlimited revisions. Cancel anytime.', label: 'Start the membership · $1,500/month', url };
 }
 
 /**

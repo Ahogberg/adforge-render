@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import { ProjectStore } from '../src/store.js';
-import { verifyStripeEvent } from '../src/stripe.js';
+import { pilotCredit, verifyStripeEvent } from '../src/stripe.js';
 import { intakeSchema, type CampaignBundle } from '../src/types.js';
 
 const SECRET = 'whsec_test';
@@ -51,6 +51,23 @@ describe('Stripe signatures', () => {
 });
 
 describe('payments', () => {
+  it('credits only the first 14 days from handoff, never a refund or renewal', async () => {
+    const project = await reviewProject();
+    const now = Date.now();
+    const paid = { ...project, paidAt: new Date(now).toISOString(), paidPlan: 'pilot' as const };
+    const delivered = { ...paid, reviewSentAt: paid.paidAt };
+    const original = config.stripePilotCreditCoupon;
+    try {
+      config.stripePilotCreditCoupon = 'test_coupon';
+      expect(pilotCredit(paid, now)).toBeUndefined();
+      expect(pilotCredit(delivered, now + 14 * 86400000 - 1)).toBeTruthy();
+      expect(pilotCredit(delivered, now + 14 * 86400000)).toBeUndefined();
+      expect(pilotCredit({ ...delivered, refundedAt: paid.paidAt }, now)).toBeUndefined();
+      expect(pilotCredit({ ...delivered, membershipStartedAt: paid.paidAt }, now)).toBeUndefined();
+      config.stripePilotCreditCoupon = '';
+      expect(pilotCredit(delivered, now)).toBeUndefined();
+    } finally { config.stripePilotCreditCoupon = original; }
+  });
   it('offers the pilot on the review page and sends the client to Stripe Checkout', async () => {
     const project = await reviewProject();
     const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
@@ -77,5 +94,17 @@ describe('payments', () => {
     await projects.update(project.id, { status: 'approved' });
     const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
     expect(html).toContain('?plan&#x3D;membership');
+    const sent = () => request(app).post('/api/projects/' + project.id + '/review-sent').set('x-adforge-key', 'local-adforge-demo');
+    const first = await sent().expect(200);
+    expect(first.body.reviewSentAt).toBeTruthy();
+    expect((await sent().expect(200)).body.reviewSentAt).toBe(first.body.reviewSentAt);
+    const original = config.stripePilotCreditCoupon;
+    try {
+      config.stripePilotCreditCoupon = 'test_credit';
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_2' })));
+      await request(app).get('/pay/' + project.reviewToken + '?plan=membership').expect(303);
+      const checkout = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(checkout.get('discounts[0][coupon]')).toBe('test_credit');
+    } finally { config.stripePilotCreditCoupon = original; }
   });
 });
