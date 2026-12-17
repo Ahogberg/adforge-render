@@ -44,6 +44,8 @@ export const config = {
   // Stripe Checkout for the $499 first campaign and the $1,500/month membership (two recordings a month). Payments are off until all are set.
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
+  stripePilotEnabled: process.env.STRIPE_PILOT_ENABLED === undefined
+    ? undefined : process.env.STRIPE_PILOT_ENABLED === 'true',
   stripePilotPrice: process.env.STRIPE_PRICE_PILOT || '',
   stripeMembershipPrice: process.env.STRIPE_PRICE_MEMBERSHIP || '',
   /** Optional coupon that credits the pilot against the first membership month. */

@@ -6,7 +6,8 @@ export type Plan = 'pilot' | 'membership';
 
 export function paymentsEnabled(plan?: Plan): boolean {
   if (!config.stripeSecretKey || !config.stripeWebhookSecret) return false;
-  if (plan === 'pilot') return Boolean(config.stripePilotPrice);
+  // Preserve the existing opt-in on installations with the legacy Price ID.
+  if (plan === 'pilot') return config.stripePilotEnabled ?? Boolean(config.stripePilotPrice);
   if (plan === 'membership') return Boolean(config.stripeMembershipPrice);
   return Boolean(config.stripePilotPrice || config.stripeMembershipPrice);
 }

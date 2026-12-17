@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import { ProjectStore } from '../src/store.js';
-import { pilotCredit, verifyStripeEvent } from '../src/stripe.js';
+import { paymentsEnabled, pilotCredit, verifyStripeEvent } from '../src/stripe.js';
 import { intakeSchema, type CampaignBundle } from '../src/types.js';
 
 const SECRET = 'whsec_test';
@@ -127,6 +127,21 @@ describe('payments', () => {
       expect(pilotCredit(delivered, now)).toBeUndefined();
     } finally { config.stripePilotCreditCoupon = original; }
   });
+  it('keeps the existing pilot opt-in and supports enabling checkout without a catalog price', () => {
+    const saved = { stripePilotPrice: config.stripePilotPrice, stripePilotEnabled: config.stripePilotEnabled };
+    try {
+      config.stripePilotEnabled = undefined;
+      expect(paymentsEnabled('pilot')).toBe(true);
+      config.stripePilotPrice = '';
+      expect(paymentsEnabled('pilot')).toBe(false);
+      config.stripePilotEnabled = true;
+      expect(paymentsEnabled('pilot')).toBe(true);
+      config.stripePilotPrice = 'price_old';
+      config.stripePilotEnabled = false;
+      expect(paymentsEnabled('pilot')).toBe(false);
+    } finally { Object.assign(config, saved); }
+  });
+
   it('does not send a customer to a stale $500 price or the wrong currency', async () => {
     const project = await reviewProject();
     const checkout = vi.spyOn(globalThis, 'fetch');
