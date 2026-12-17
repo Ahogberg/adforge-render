@@ -89,7 +89,10 @@ describe('payments', () => {
     await post().expect(303).expect('location','https://checkout.stripe.com/c/pay/cs_demo');
     const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(sent.get('mode')).toBe('payment');
-    expect(sent.get('line_items[0][price]')).toBe('price_pilot');
+    expect(sent.has('line_items[0][price]')).toBe(false);
+    expect(sent.get('line_items[0][price_data][currency]')).toBe('usd');
+    expect(sent.get('line_items[0][price_data][unit_amount]')).toBe('49900');
+    expect(sent.get('line_items[0][price_data][product_data][name]')).toContain('Afterword');
     expect(sent.get('metadata[projectId]')).toBe(project.id);
     expect(sent.get('success_url')).toContain(path + '?confirming=1');
     expect(sent.toString()).not.toContain(project.reviewToken);
@@ -147,7 +150,10 @@ describe('payments', () => {
     expect(response.headers.location).toBe('https://checkout.stripe.com/c/pay/cs_1');
     const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(sent.get('mode')).toBe('payment');
-    expect(sent.get('line_items[0][price]')).toBe('price_pilot');
+    expect(sent.has('line_items[0][price]')).toBe(false);
+    expect(sent.get('line_items[0][price_data][currency]')).toBe('usd');
+    expect(sent.get('line_items[0][price_data][unit_amount]')).toBe('49900');
+    expect(sent.get('line_items[0][price_data][product_data][name]')).toContain('Afterword');
     expect(sent.get('metadata[projectId]')).toBe(project.id);
   });
 
@@ -174,6 +180,7 @@ describe('payments', () => {
       const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ currency: 'usd', amount_total: 49900, url: 'https://checkout.stripe.com/c/pay/cs_2' })));
       await request(app).get('/pay/' + project.reviewToken + '?plan=membership').expect(303);
       const checkout = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(checkout.get('line_items[0][price]')).toBe('price_member');
       expect(checkout.get('discounts[0][coupon]')).toBe('test_credit');
     } finally { config.stripePilotCreditCoupon = original; }
     expect(html).toContain('Two recordings a month');

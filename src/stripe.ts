@@ -28,16 +28,27 @@ export function pilotCredit(project: Project, now = Date.now()): string | undefi
   if (start <= now && now < end) return new Date(end).toISOString();
 }
 
+// Stripe catalog amounts are immutable. Never use the legacy $500 Price ID
+// for the advertised $499 campaign. The browser cannot supply the amount.
+export const firstCampaignCents = 49900;
+export function checkoutItem(plan: Plan): Record<string, string> {
+  if (plan === 'membership') return { 'line_items[0][price]': config.stripeMembershipPrice };
+  return {
+    'line_items[0][price_data][currency]': 'usd',
+    'line_items[0][price_data][unit_amount]': String(firstCampaignCents),
+    'line_items[0][price_data][product_data][name]': 'Afterword — First full campaign',
+  };
+}
+
 /** Creates a Stripe Checkout Session and returns its hosted URL. */
 export async function createCheckout(project: Project, plan: Plan, previewToken?: string): Promise<string> {
-  const price = plan === 'pilot' ? config.stripePilotPrice : config.stripeMembershipPrice;
-  if (!config.stripeSecretKey || !price) throw new Error(`Payments for the ${plan} are not configured`);
+  if (!paymentsEnabled(plan)) throw new Error(`Payments for the ${plan} are not configured`);
   const reviewUrl = `${config.publicUrl}/review/${encodeURIComponent(project.reviewToken)}`;
   // The preview is shareable. Keep private review credentials out of its checkout.
   const returnUrl = previewToken ? `${config.previewBaseUrl}/${encodeURIComponent(previewToken)}` : reviewUrl;
   const form = new URLSearchParams({
     mode: plan === 'pilot' ? 'payment' : 'subscription',
-    'line_items[0][price]': price,
+    ...checkoutItem(plan),
     'line_items[0][quantity]': '1',
     success_url: previewToken ? `${returnUrl}?confirming=1` : `${reviewUrl}?paid=${plan}`,
     cancel_url: `${returnUrl}?payment=cancelled`,
@@ -64,13 +75,13 @@ export async function createCheckout(project: Project, plan: Plan, previewToken?
     headers: {
       Authorization: `Bearer ${config.stripeSecretKey}`, 'Content-Type': 'application/x-www-form-urlencoded',
       // Repeated clicks during the same ten-minute interval share a Stripe session.
-      ...(previewToken ? { 'Idempotency-Key': `preview-${project.id}-${Math.floor(Date.now() / 600000)}` } : {}),
+      ...(previewToken ? { 'Idempotency-Key': `preview-499-${project.id}-${Math.floor(Date.now() / 600000)}` } : {}),
     },
     body: form,
   });
   const body = await response.json() as { currency?: string; amount_total?: number; url?: string; error?: { message?: string } };
   if (!response.ok || !body.url) throw new Error(`Stripe checkout failed: ${body.error?.message ?? response.status}`);
-  if (plan === 'pilot' && (body.currency !== 'usd' || body.amount_total !== 49900)) {
+  if (plan === 'pilot' && (body.currency !== 'usd' || body.amount_total !== firstCampaignCents)) {
     throw new Error('Stripe Checkout must charge USD 499 for the first campaign');
   }
   return body.url;
