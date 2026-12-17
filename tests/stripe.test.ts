@@ -55,6 +55,8 @@ describe('payments', () => {
     const project = await reviewProject();
     const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
     expect(html).toContain(`/pay/${project.reviewToken}?plan&#x3D;pilot`);
+    expect(html).toContain('$499');
+    expect(html).not.toContain('$500');
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_1' }), { status: 200 }));
     const response = await request(app).get(`/pay/${project.reviewToken}?plan=pilot`).expect(303);
     expect(response.headers.location).toBe('https://checkout.stripe.com/c/pay/cs_1');
@@ -77,5 +79,7 @@ describe('payments', () => {
     await projects.update(project.id, { status: 'approved' });
     const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
     expect(html).toContain('?plan&#x3D;membership');
+    expect(html).toContain('Two recordings a month');
+    expect(html).toContain('$1,500/month');
   });
 });

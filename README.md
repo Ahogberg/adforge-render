@@ -1,8 +1,8 @@
 # Afterword Production Engine
 
-Afterword turns every expert recording a client releases into a reviewed B2B campaign (one active request at a time, delivered within 72 hours, unlimited revisions, $1,500/month): a premium guide, eight LinkedIn posts, three emails, and landing-page copy. The internal repository keeps its original `adforge-render` name; the customer-facing service is Afterword Monthly.
+Afterword turns expert recordings into reviewed B2B campaigns (a $499 first campaign, then $1,500/month for two recordings a month, each delivered within 72 hours with unlimited revisions): a premium guide, eight LinkedIn posts, three emails, and landing-page copy. The internal repository keeps its original `adforge-render` name; the customer-facing service is Afterword Monthly.
 
-It also includes the acquisition layer: import source-qualified prospects, score the fit, generate a private Campaign Preview and meeting-free outreach, approve the exact message, and track the prospect through reply, $500 pilot, and $1,500/month membership conversion.
+It also includes the acquisition layer: import source-qualified prospects, score the fit, generate a private Campaign Preview and meeting-free outreach, approve the exact message, and track the prospect through reply, the $499 first campaign, and $1,500/month membership conversion.
 
 ## What the client receives
 
@@ -11,8 +11,8 @@ Every campaign renders in the client's own design system: the palette is derived
 - **Premium guide (PDF):** cover, introduction with contents and page numbers, one page per section in one of four layouts (essay, framework, figure, comparison), a working checklist, and a back cover with the call to action. Overlong sections flow onto continuation pages.
 - **LinkedIn carousel:** a document-post PDF plus one PNG per slide (1080x1350).
 - **Post visuals:** one 1080x1350 card per LinkedIn post, built from its hook.
-- **Motion clips:** up to two 4:5 MP4 clips built only from verified material: a figure clip (counter, unit chart, payoff) and a quote clip.
-- **Clips from the recording:** when the client uploads the audio or video, up to two 15-55 second captioned clips cut around verified quotes, framed in the brand, loudness-normalised to -16 LUFS. Audio-only sources become audiograms. Captions use word-level timings from `OPENAI_CAPTION_MODEL` (default `whisper-1`), or estimated timings in demo mode.
+- **Motion clips:** up to two 4:5 MP4 clips built only from verified material: a figure clip (counter, unit chart, payoff) and a quote clip from the strongest standalone spoken line.
+- **Clips from the recording:** when the client uploads the audio or video, up to two 15-55 second captioned clips cut around the strongest standalone quotes, framed in the brand, loudness-normalised to -16 LUFS. Audio-only sources become audiograms. Captions use word-level timings from `OPENAI_CAPTION_MODEL` (default `whisper-1`), or estimated timings in demo mode.
 - **9:16 versions:** every clip and the trailer also come as a 1080x1920 file for Reels, Shorts and TikTok, padded in the clip's own background colour. Clips alternate between the dark and the paper theme.
 - **Guide mockups:** a standing book, an open spread and a tablet shot of the guide, rendered from its own pages in the client's palette (`mockups/`).
 - **Designed emails:** the three emails as send-ready HTML in the client's brand (tables and inline styles only), the first opening with the spread mockup, every call to action pointing at the hosted guide page. Paste into any ESP; replace `{{unsubscribe_url}}` with its merge tag. PNG previews are shown on the review page.
@@ -65,7 +65,7 @@ For live projects, set `OPENAI_API_KEY`. The content and transcription model nam
 
 ## Payments
 
-With the `STRIPE_*` variables set, the review page offers the $500 pilot through Stripe Checkout until the campaign is paid, and the $1,500/month membership once an approved campaign is paid. `GET /pay/:reviewToken?plan=pilot` (or `plan=membership`) sends a client straight to Checkout, so the link can go in an email. The signed webhook at `POST /api/stripe/webhook` unlocks downloads, records the customer and subscription, marks the linked prospect as won when a membership starts, and notes cancellations. Payments are never inferred from the redirect alone. Without Stripe configured, the operator still marks payment by hand (`POST /api/projects/:id/mark-paid`).
+With the `STRIPE_*` variables set, the review page offers the $499 first campaign through Stripe Checkout until the campaign is paid, and the $1,500/month membership (two recordings a month) once an approved campaign is paid. `GET /pay/:reviewToken?plan=pilot` (or `plan=membership`) sends a client straight to Checkout, so the link can go in an email. The signed webhook at `POST /api/stripe/webhook` unlocks downloads, records the customer and subscription, marks the linked prospect as won when a membership starts, and notes cancellations. Payments are never inferred from the redirect alone. Without Stripe configured, the operator still marks payment by hand (`POST /api/projects/:id/mark-paid`).
 
 Authenticated operator routes require `x-adforge-key: <ADFORGE_OPERATOR_KEY>`.
 

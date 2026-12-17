@@ -31,7 +31,7 @@ This is the operator checklist for every monthly campaign. A delivery does not l
 - Every figure on a figure page is said in the recording near its cited timestamp; the quality gate blocks delivery otherwise.
 - The LinkedIn carousel teaches the guide's argument on its own and contains no quote or figure that is not in the guide.
 - Each LinkedIn post has its own visual; the hook on the card matches the post.
-- Motion clips use only verified figures and pull quotes. Clips from the recording start and end on complete sentences and their captions match what is said.
+- Motion clips and clips from the recording use verified figures and standalone spoken lines: a complete claim a stranger can follow, never a reply, a tag question, or a vague fragment. Clips from the recording start and end on complete sentences and their captions match what is said.
 - The design summary in the dashboard names the fonts and colour applied; check them against the client's website.
 - Any rendering note in the dashboard (for example "ffmpeg is not installed" or "no recording was uploaded") is resolved or explained to the client before delivery.
 
