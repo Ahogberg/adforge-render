@@ -44,6 +44,19 @@ describe('prospect generation', () => {
     expect(html).toContain('Private campaign preview');
     expect(html).toContain('Afterword');
     expect(html).toContain('Thirteen finished assets');
+    expect(html.toLowerCase()).toContain('--accent:#c99b42');
+    const actions = [...html.matchAll(/data-placement="(\w+)" href="([^"]+)"/g)];
+    expect(actions.map(match => match[1])).toEqual(['nav', 'hero', 'proof', 'end']);
+    for (const match of actions) {
+      const url = new URL(match[2]!.replaceAll('&amp;', '&'));
+      expect(url.pathname).toBe('/apply');
+      expect(url.searchParams.get('ref')).toBe(prospect.previewToken);
+      expect(url.searchParams.get('episode')).toBe(input.sourceTitle);
+      expect(url.searchParams.get('feed')).toBe(input.sourceUrl);
+      expect(url.href).not.toContain(input.contactEmail);
+    }
+    const fallback = renderProspectPreview({ ...prospect, brand: undefined });
+    expect(fallback.toLowerCase()).toContain('--accent:#1f4d3a');
     await expect(sendProspectEmail(prospect)).rejects.toThrow('Operator approval');
   });
 
@@ -114,6 +127,7 @@ describe('prospect generation', () => {
     expect(html).toContain('/preview/tok-3/sample/book.png');
     expect(html).toContain('/preview/tok-3/sample/post-01.png');
     expect(html).toContain('Hook 2');
+    expect(html.indexOf('data-placement="proof"')).toBeGreaterThan(html.indexOf('Hook 2'));
     expect(html).toContain('class="post-cta"');
     expect(html).not.toContain('sample/speaker.jpg"');
     expect(html).not.toContain('Hook 3');
