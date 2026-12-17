@@ -1,3 +1,4 @@
+import { monitorPrices } from './stripe-health.js';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -43,6 +44,7 @@ const upload = multer({
 const csvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
 
 export async function createApp() {
+  const stripePrices = monitorPrices();
   await store.initialize();
   await prospectStore.initialize();
   await clientStore.initialize();
@@ -79,6 +81,7 @@ export async function createApp() {
   app.get('/health', (_request, response) => response.json({
     status: 'ok',
     service: 'adforge-production-engine',
+    stripePrices,
     mode: config.openaiKey ? 'live' : 'demo',
     outreach: outreachSendsAutomatically() ? 'resend' : 'manual',
     applicationEmails: config.resendKey && config.intakeFrom ? 'on' : 'off',
@@ -422,6 +425,7 @@ export async function createApp() {
 
   app.use('/api/projects', operatorOnly);
   app.get('/api/projects/settings', (_request, response) => response.json({
+    stripePrices,
     pilot: paymentsEnabled('pilot'), membership: paymentsEnabled('membership'),
     coupon: Boolean(config.stripePilotCreditCoupon), postal: Boolean(config.postalAddress),
     base: config.publicUrl.replace(/\/$/, ''),

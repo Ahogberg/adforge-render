@@ -16,7 +16,7 @@ async function load() {
   try {
     const health = await api('/health');
     state.settings = await api('/api/projects/settings');
-    $('#engine-mode').textContent = `${health.mode} AI · ${health.outreach} outreach · Stripe pilot ${state.settings.pilot ? "configured" : "off"} · membership ${state.settings.membership ? "configured" : "off"} · coupon ${state.settings.coupon ? "set" : "off"} · postal address ${state.settings.postal ? "set" : "missing"}`;
+    $('#engine-mode').textContent = `${health.mode} AI · ${health.outreach} outreach · Stripe pilot ${state.settings.stripePrices?.pilot || "unknown"} · membership ${state.settings.stripePrices?.membership || "unknown"} · coupon ${state.settings.coupon ? "set" : "off"} · postal address ${state.settings.postal ? "set" : "missing"}`;
     [state.projects, state.prospects, state.clients] = await Promise.all([api('/api/projects'), api('/api/prospects'), api('/api/clients')]);
     const list = currentList();
     if (!state.selected || !list.some((item) => item.id === state.selected)) state.selected = list[0]?.id || null;
