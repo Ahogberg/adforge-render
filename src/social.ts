@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser, Page } from 'playwright';
 import { displayDomain, escapeHtml, isVerbatim, unitRatio, waveformSvg, type DesignSystem } from './design.js';
+import { isStandaloneSpokenQuote } from './quote-quality.js';
 import type { CampaignSection, Carousel, Project, ProjectArtifacts } from './types.js';
 
 export const SOCIAL_WIDTH = 1080;
@@ -205,7 +206,8 @@ export function cardKindFor(project: Project, post: { hook: string; body: string
   }
   // Verified source quotes count as the speaker's words too, for campaigns whose transcript is not stored.
   const spoken = [project.transcript ?? '', ...(project.bundle?.sourceReferences ?? []).map((ref) => ref.quote), ...(project.bundle?.sections ?? []).map((section) => section.pullQuote ?? '')].join('\n');
-  return isVerbatim(post.hook, spoken) ? { kind: 'quote' } : { kind: 'statement' };
+  // Quotation marks are for a line that stands alone. A verbatim filler sentence stays an editorial statement.
+  return isVerbatim(post.hook, spoken) && isStandaloneSpokenQuote(post.hook) ? { kind: 'quote' } : { kind: 'statement' };
 }
 
 function postCardHtml(project: Project, design: DesignSystem, post: { hook: string; body: string }, index: number, used: Set<string>): string {

@@ -18,7 +18,7 @@ describe('post card choice', () => {
 
   it('uses the figure card once, for the post that cites the figure', () => {
     const project = {
-      transcript: 'The spreadsheet was never the problem.',
+      transcript: "The spreadsheet was never the problem. We're trying to validate what was presented to us, right?",
       bundle: {
         sections: [{ title: 'The gap', layout: 'stat', body: [], stat: { value: '19 of those 31', label: 'reverted', context: '', sourceTimestamp: '00:45' } }],
         sourceReferences: [],
@@ -28,5 +28,6 @@ describe('post card choice', () => {
     expect(cardKindFor(project, { hook: 'Approval is not the finish.', body: '19 of 31 approved changes reverted.' }, used).kind).toBe('figure');
     expect(cardKindFor(project, { hook: 'Approval is not the finish.', body: '19 of 31 again.' }, used).kind).toBe('statement');
     expect(cardKindFor(project, { hook: 'The spreadsheet was never the problem.', body: '' }, used).kind).toBe('quote');
+    expect(cardKindFor(project, { hook: "We're trying to validate what was presented to us, right?", body: '' }, used).kind).toBe('statement');
   });
 });

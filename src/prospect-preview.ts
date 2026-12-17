@@ -55,13 +55,13 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   const action = (placement: string) => {
     if (notice) return '';
     if (state === 'checkout') return `<form method="post" action="${escapeAttribute(checkout)}">
-      ${placement === 'nav' ? '<span class="nav-price">$500 once</span>' : ''}
+      ${placement === 'nav' ? '<span class="nav-price">$499 once</span>' : ''}
       <button class="pilot" type="submit" data-placement="${placement}">Get my full campaign <span aria-hidden="true">→</span></button>
     </form>`;
-    return `<a class="pilot" data-placement="${placement}" href="${applyUrl}">Apply for the $500 pilot <span aria-hidden="true">→</span></a>`;
+    return `<a class="pilot" data-placement="${placement}" href="${applyUrl}">Request my free preview <span aria-hidden="true">→</span></a>`;
   };
   const nextStep = notice ? '' : `<aside class="next"><div><strong>Want the full campaign?</strong>
-    <p>$500 for this episode. No subscription required.</p></div>${action('proof')}</aside>`;
+    <p>$499 for this episode. No subscription required.</p></div>${action('proof')}</aside>`;
   const hasSample = Boolean(sample?.pages.length || sample?.clip || sample?.posts.length);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -138,7 +138,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
         <h1>${escapeHtml(preview.campaignAngle)}</h1>
         <p class="why">${escapeHtml(preview.whyNow)}</p>
         ${action('hero')}
-        <p class="fine">${notice || (state === 'checkout' ? '$500 once. Review your campaign within 72 hours. No subscription.' : 'Apply now. Pay only after we confirm the fit by email.')}</p>
+        <p class="fine">${notice || (state === 'checkout' ? '$499 once. Review your campaign within 72 hours. No subscription.' : 'No payment required. Decide after you see the free sample.')}</p>
       </div>
       ${sample?.cover ? `<aside class="cover-shot"><img src="${escapeAttribute(asset(sample.cover))}" alt="${escapeAttribute(preview.guideTitle)}"></aside>` : `
       <aside class="cover">
@@ -164,13 +164,13 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       <div class="bundle"><div><b>01</b>Branded guide</div><div><b>08</b>LinkedIn posts</div><div><b>03</b>Follow-up emails</div><div><b>01</b>Landing page</div></div>
     </section>
     <section class="cta">
-      ${notice ? `<h2>${notice}</h2>` : `<h2>Your full campaign for $500</h2>
+      ${notice ? `<h2>${notice}</h2>` : `<h2>Your full campaign for $499</h2>
       <p>${state === 'checkout'
         ? 'We already have your episode. After checkout, we’ll finish your campaign and email you a private review link within 72 hours. You decide what goes live.'
         : 'Apply with your episode details. We’ll reply within 24 hours to confirm the direction and request the recording or transcript. Once we have your payment and complete brief, you’ll get a private review link within 72 hours.'}</p>
       ${action('end')}
-      <p>If you wouldn’t publish the campaign, we’ll refund the $500. The pilot is a one-time purchase. Monthly service is optional at $1,500.</p>
-      <a style="color:inherit" href="${escapeAttribute(config.marketingUrl)}/terms">Pilot terms and refund policy</a>`}
+      <p>The first campaign is a one-time purchase. An optional $1,500 monthly membership covers two recordings a month.</p>
+      <a style="color:inherit" href="${escapeAttribute(config.marketingUrl)}/terms">Campaign terms and refund policy</a>`}
     </section>
   </main>
 </body></html>`;

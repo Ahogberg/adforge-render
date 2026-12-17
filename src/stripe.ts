@@ -68,8 +68,11 @@ export async function createCheckout(project: Project, plan: Plan, previewToken?
     },
     body: form,
   });
-  const body = await response.json() as { url?: string; error?: { message?: string } };
+  const body = await response.json() as { currency?: string; amount_total?: number; url?: string; error?: { message?: string } };
   if (!response.ok || !body.url) throw new Error(`Stripe checkout failed: ${body.error?.message ?? response.status}`);
+  if (plan === 'pilot' && (body.currency !== 'usd' || body.amount_total !== 49900)) {
+    throw new Error('Stripe Checkout must charge USD 499 for the first campaign');
+  }
   return body.url;
 }
 

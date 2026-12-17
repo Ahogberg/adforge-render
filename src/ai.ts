@@ -4,6 +4,7 @@ import OpenAI from 'openai';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { config } from './config.js';
 import { splitAudioForTranscription } from './media.js';
+import { isStandaloneSpokenQuote } from './quote-quality.js';
 import { MAX_TRANSCRIPT_CHARS } from './quality.js';
 import {
   SECTION_LAYOUTS,
@@ -238,6 +239,13 @@ const LAYOUT_RULES = `Each section is one printed A4 page with a layout:
 Use the planned layout unless the source does not support it. When the source allows, use at least two layouts besides essay, and never place two identical non-essay layouts next to each other. Set every unused feature field to null.`;
 const STYLE_RULES = `Use clear international English. Write like a senior practitioner, not a marketer. No AI clichés (for example "in today's fast-paced world", "game-changer", "unlock", "delve", "navigate the complexities", "let's dive in", "it's not just X, it's Y"). No inflated claims, no exclamation marks, no emoji, no hashtags inside sentences.`;
 
+const SPOKEN_QUOTE_RULES = `Featured spoken lines (every pull quote, and any quote that could be cut as a video clip) must be verbatim sentences from the expert, not the interviewer or host, that a stranger understands on a LinkedIn feed with no other context. Pick concrete, specific, contrarian, or insightful claims with a clear subject. Copy them exactly; never tidy, shorten, or paraphrase. Do not choose a line that:
+- answers a question the viewer cannot hear, including a bare reply opener such as Yes, No, Yeah, Yep, Well, Right, Exactly, Neither, Absolutely, Sure, or "So yeah" (a line may still start with "Right now" or "No one" when that is the real sentence);
+- ends in a conversational tag or filler such as ", right?", ", you know?", ", isn't it?", or ", okay?";
+- depends on an unseen referent, such as "what was presented to us", "that thing", "this stuff", "it's kind of", or "what they said";
+- is a fragment, starts mid-thought, or is too short to state a complete claim.
+If a section has no line that meets this bar, set pullQuote to null.`;
+
 /**
  * Staged editorial pipeline: extract ideas and verbatim quotes, choose one thesis and plan,
  * write the guide, derive posts, emails and landing copy from the guide, then run an editor pass.
@@ -249,7 +257,7 @@ export async function generateCampaign(context: CampaignContext): Promise<Campai
 
   await stage('Extracting ideas and verbatim quotes from the source');
   const ideas = await structured<unknown>('adforge_source_ideas', ideasJsonSchema,
-    `You are the research editor inside Afterword. Read the full transcript and extract the ideas worth publishing, in the speaker's own framing. ${SOURCE_RULES} Prefer specific, contrarian, or experience-based points over generic advice. Record the speaker's own recurring terms.`,
+    `You are the research editor inside Afterword. Read the full transcript and extract the ideas worth publishing, in the speaker's own framing. ${SOURCE_RULES} Prefer specific, contrarian, or experience-based points over generic advice. Record the speaker's own recurring terms. The quotes you attach to each idea are the pool for pull quotes and video clips, so record only lines that meet this bar:\n${SPOKEN_QUOTE_RULES}`,
     `${brief}\n\nSOURCE TRANSCRIPT\n${context.transcript.slice(0, MAX_TRANSCRIPT_CHARS)}`);
 
   await stage('Choosing one thesis and planning the campaign');
@@ -259,7 +267,7 @@ export async function generateCampaign(context: CampaignContext): Promise<Campai
 
   await stage('Writing the premium guide');
   const guide = await structured<Record<string, unknown>>('adforge_campaign_guide', guideJsonSchema,
-    `You are the senior B2B editor inside Afterword writing the guide on behalf of the client company. Follow the plan exactly: one section per planned section, in order. ${SOURCE_RULES}\n${LAYOUT_RULES}\nPull quotes must come from the extracted quotes and must make sense on their own: never choose a line that answers an unseen question (starting with Neither, Yes, No, Exactly, Right or Well) or that leans on a pronoun with no referent. The guide must feel edited, not summarized: argue, give examples from the source, and make each section end on a usable point. ${STYLE_RULES}`,
+    `You are the senior B2B editor inside Afterword writing the guide on behalf of the client company. Follow the plan exactly: one section per planned section, in order. ${SOURCE_RULES}\n${LAYOUT_RULES}\n${SPOKEN_QUOTE_RULES}\nPull quotes must come from the extracted quotes. The guide must feel edited, not summarized: argue, give examples from the source, and make each section end on a usable point. ${STYLE_RULES}`,
     `${brief}\n\nPLAN\n${JSON.stringify(plan)}\n\nEXTRACTED IDEAS AND QUOTES\n${JSON.stringify(ideas)}`);
 
   await stage('Writing LinkedIn posts, emails, and landing copy');
@@ -274,7 +282,7 @@ export async function generateCampaign(context: CampaignContext): Promise<Campai
   const edited = await editBundle(context, draft, [
     'Tighten every asset. Remove repetition across the eight posts, clichés, filler, and anything that sounds generated.',
     'Enforce every terminology rule and never use a banned phrase.',
-    'Keep verbatim quotes and figures exactly as written. Keep the structure, the section layouts and feature blocks, and the number of items; tighten wording within the same limits.',
+    'Keep figures exactly as written. Keep a pull quote that already stands alone exactly as written. If a pull quote answers an unseen question, ends in a tag question, leans on a vague referent, or is a fragment, replace it with a stronger verbatim sentence from the transcript or set it to null. Never paraphrase a quote. Keep the structure, the section layouts and feature blocks, and the number of items; tighten wording within the same limits.',
   ]);
   return { ...edited, editorialBrief: plan.editorialBrief };
 }
@@ -286,7 +294,8 @@ export async function repairCampaign(context: CampaignContext, bundle: CampaignB
   const repaired = await editBundle(context, bundle, [
     'The draft failed automated checks. Fix exactly these problems and change nothing else:',
     ...failures.map((failure) => `- ${failure}`),
-    'For a quote that could not be found, replace it with a verbatim sentence from the transcript or remove it.',
+    'For a quote that could not be found, replace it with a verbatim sentence from the transcript or remove it. The replacement must stand alone: not a reply, a tag question, a vague referent, or a fragment.',
+    'For a pull quote that does not stand alone, replace it with a stronger verbatim sentence from the transcript or set it to null. Never paraphrase.',
     'For a figure that could not be found, use the figure exactly as said in the transcript, or change that section to the essay layout and set stat to null.',
   ], true);
   return { ...repaired, editorialBrief: bundle.editorialBrief };
@@ -302,7 +311,7 @@ export async function distilRevision(note: string, memory: ClientMemory): Promis
 
 async function editBundle(context: CampaignContext, bundle: CampaignBundle, tasks: string[], includeTranscript = false): Promise<CampaignBundle> {
   const edited = await structured<unknown>('adforge_campaign_bundle', bundleJsonSchema,
-    `You are the final editor inside Afterword. Return the complete campaign in the same structure. ${SOURCE_RULES}\n${LAYOUT_RULES}\n${STYLE_RULES}`,
+    `You are the final editor inside Afterword. Return the complete campaign in the same structure. ${SOURCE_RULES}\n${SPOKEN_QUOTE_RULES}\n${LAYOUT_RULES}\n${STYLE_RULES}`,
     `${clientBrief(context)}\n\nEDITOR TASKS\n${tasks.join('\n')}\n\nCAMPAIGN\n${JSON.stringify(bundle)}${includeTranscript ? `\n\nSOURCE TRANSCRIPT\n${context.transcript.slice(0, MAX_TRANSCRIPT_CHARS)}` : ''}`);
   return normalizeBundle(edited);
 }
@@ -360,7 +369,7 @@ export async function generateProspectPreview(
   const response = await client.responses.create({
     model: config.contentModel,
     store: false,
-    instructions: `You are the research editor for Afterword, a productized B2B content service. Qualify one company and create a highly specific campaign preview from supplied evidence only. The ideal customer is an English-speaking boutique consultancy, training firm, or expert-led professional-services company with a high-value offer and useful long-form source material. Never invent revenue, team size, customers, outcomes, quotes, or facts. Do not flatter. Reject weak fits. The outreach email must be plain text, under 120 words, mention the exact source title naturally, explain one observed content opportunity, link conceptually to the preview, and end with a low-friction asynchronous question. When the email mentions the offer, describe it as: every episode they release becomes a finished campaign, one request at a time, delivered within 72 hours, unlimited revisions, $1,500/month, cancel anytime, starting with a $500 pilot built from this episode. Never describe it as one piece or one campaign per month. Do not request a meeting.`,
+    instructions: `You are the research editor for Afterword, a productized B2B content service. Qualify one company and create a highly specific campaign preview from supplied evidence only. The ideal customer is an English-speaking boutique consultancy, training firm, or expert-led professional-services company with a high-value offer and useful long-form source material. Never invent revenue, team size, customers, outcomes, quotes, or facts. Do not flatter. Reject weak fits. The outreach email must be plain text, under 120 words, mention the exact source title naturally, explain one observed content opportunity, link conceptually to the preview, and end with a low-friction asynchronous question. When the email mentions the offer, describe it as: the first full campaign is $499, one time, built from this episode; then $1,500/month for two recordings a month, each delivered within 72 hours, unlimited revisions, cancel anytime. Never describe it as one piece or one campaign per month, one request at a time, or a $500 pilot. Do not request a meeting.`,
     input: `COMPANY\n${input.companyName}\nWebsite: ${input.website}\nContact: ${input.contactName || 'Unknown'}${input.role ? `, ${input.role}` : ''}\nCountry: ${input.country || 'Unknown'}\nOffer hint: ${input.offerHint || 'Infer cautiously from supplied website signals'}\nNotes: ${input.notes || 'None'}\n\nPUBLIC SOURCE\nTitle: ${input.sourceTitle}\nURL: ${input.sourceUrl}\nOperator-supplied summary/excerpt:\n${input.sourceSummary}\n\nWEBSITE SIGNALS\nTitle: ${brand.title}\nDescription: ${brand.description}\nVisible copy excerpt: ${brand.voiceSample.slice(0, 8_000)}`,
     text: { format: { type: 'json_schema', name: 'adforge_prospect_preview', strict: true, schema: prospectJsonSchema } },
   });
@@ -373,8 +382,13 @@ export async function generateProspectPreview(
 }
 
 function demoPullQuote(transcript: string): string | undefined {
-  const line = transcript.split('\n').map((row) => row.replace(/^\s*\[[^\]]*\]\s*[^:]{0,40}:\s*/, '').trim()).find((row) => row.length > 20);
-  return line?.split(/(?<=[.!?])\s+/)[0];
+  const sentences = transcript
+    .split('\n')
+    .map((row) => row.replace(/^\s*\[[^\]]*\]\s*[^:]{0,40}:\s*/, '').trim())
+    .flatMap((row) => row.split(/(?<=[.!?])\s+/))
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 20);
+  return sentences.find((sentence) => isStandaloneSpokenQuote(sentence));
 }
 
 function formatTime(seconds: number): string {
@@ -407,7 +421,7 @@ function createDemoBundle(intake: Intake, transcript: string, revisionNote: stri
       ],
       layout: usesDemoSource ? 'stat' : 'essay',
       stat: usesDemoSource ? { value: '31 of 40', label: 'client webinars were never used again after the live session', context: 'A review of one year of client webinars', sourceTimestamp: '04:05' } : undefined,
-      pullQuote: quote('treat a recording as source evidence rather than finished content'), sourceTimestamp: usesDemoSource ? '02:18' : undefined,
+      pullQuote: quote('The useful shift is to treat a recording as source evidence rather than finished content.'), sourceTimestamp: usesDemoSource ? '02:18' : undefined,
     },
     {
       eyebrow: 'The method', title: 'Three moves that make an idea repeatable',
@@ -559,7 +573,7 @@ function createDemoProspectPreview(
         `The strongest idea in “${input.sourceTitle}” deserves more than one publication day.`,
       ],
       outreachSubject: `A campaign hidden inside ${input.sourceTitle}`,
-      outreachBody: `Hi${contact},\n\nI reviewed “${input.sourceTitle}”. Its strongest campaign opening is the argument that ${lowerFirst(sourceIdea)}.\n\nI mapped that idea into a practical guide, eight LinkedIn posts, three emails, and landing-page copy. The preview is below.\n\nEvery episode you release can become a campaign like this: one request at a time, delivered within 72 hours, unlimited revisions. $1,500/month, cancel anytime. You can start with this episode as a $500 pilot.\n\nWorth turning this source into the full campaign?`,
+      outreachBody: `Hi${contact},\n\nI reviewed “${input.sourceTitle}”. Its strongest campaign opening is the argument that ${lowerFirst(sourceIdea)}.\n\nI mapped that idea into a practical guide, eight LinkedIn posts, three emails, and landing-page copy. The preview is below.\n\nThe first full campaign is $499, one time. After that, $1,500/month covers two recordings a month, each delivered within 72 hours, with unlimited revisions. Cancel anytime.\n\nWorth turning this source into the full campaign?`,
     },
   };
 }

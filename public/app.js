@@ -220,8 +220,8 @@ function paymentControls(item, hasSource) {
   const token = encodeURIComponent(item.reviewToken);
   const url = escapeHtml(`${state.settings.base}/pay/${token}?plan=pilot`);
   const checkout = state.settings.pilot
-    ? `<button data-checkout="${url}">Copy $500 payment link</button>
-       <a href="mailto:${encodeURIComponent(item.intake.contactEmail)}?subject=Afterword%20pilot&amp;body=${encodeURIComponent('Here is your $500 pilot checkout link. Your 72-hour review window starts after payment and complete intake. ' + state.settings.base + '/pay/' + token + '?plan=pilot')}">Draft payment email</a>`
+    ? `<button data-checkout="${url}">Copy $499 payment link</button>
+       <a href="mailto:${encodeURIComponent(item.intake.contactEmail)}?subject=Afterword%20pilot&amp;body=${encodeURIComponent('Here is your $499 first campaign checkout link. Your 72-hour review window starts after payment and complete intake. ' + state.settings.base + '/pay/' + token + '?plan=pilot')}">Draft payment email</a>`
     : '<span>Stripe pilot not configured</span>';
   const sample = ['intake', 'failed'].includes(item.status)
     ? `<button data-sample-run="${item.id}">Run unpaid private sample</button>` : '';

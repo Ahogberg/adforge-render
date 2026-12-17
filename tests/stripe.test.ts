@@ -69,7 +69,7 @@ describe('payments', () => {
     const path = '/preview/' + lead.previewToken;
     const post = () => request(app).post(path + '/checkout');
     const page = async () => (await request(app).get(path).expect(200)).text;
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_demo' })));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ currency: 'usd', amount_total: 49900, url: 'https://checkout.stripe.com/c/pay/cs_demo' })));
     expect(await page()).toContain('/apply?ref=');
     await post().expect(303);
     await projects.update(project.id, { artifacts: { ...project.artifacts!, guidePages: ['/x/cover.png'] } });
@@ -80,7 +80,7 @@ describe('payments', () => {
     await projects.update(project.id, { transcript: 'Sam: Pricing changes fail in the handover. '.repeat(10) });
     const html = await page();
     expect(html.match(/Get my full campaign/g)).toHaveLength(4);
-    expect(html).toContain('$500 once');
+    expect(html).toContain('$499 once');
     expect(html).toContain('Review your campaign within 72 hours');
     expect(html).not.toContain('Pay $500 via Stripe');
     expect(html).not.toContain('/apply');
@@ -124,11 +124,25 @@ describe('payments', () => {
       expect(pilotCredit(delivered, now)).toBeUndefined();
     } finally { config.stripePilotCreditCoupon = original; }
   });
+  it('does not send a customer to a stale $500 price or the wrong currency', async () => {
+    const project = await reviewProject();
+    const checkout = vi.spyOn(globalThis, 'fetch');
+    for (const [currency, amount_total] of [['usd', 50000], ['eur', 49900]]) {
+      checkout.mockResolvedValueOnce(new Response(JSON.stringify({
+        currency, amount_total, url: 'https://checkout.stripe.com/c/pay/wrong',
+      })));
+      const response = await request(app).get(`/pay/${project.reviewToken}?plan=pilot`).expect(503);
+      expect(response.headers.location).toBeUndefined();
+    }
+  });
+
   it('offers the pilot on the review page and sends the client to Stripe Checkout', async () => {
     const project = await reviewProject();
     const html = (await request(app).get(`/review/${project.reviewToken}`).expect(200)).text;
     expect(html).toContain(`/pay/${project.reviewToken}?plan&#x3D;pilot`);
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_1' }), { status: 200 }));
+    expect(html).toContain('$499');
+    expect(html).not.toContain('$500');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ currency: 'usd', amount_total: 49900, url: 'https://checkout.stripe.com/c/pay/cs_1' }), { status: 200 }));
     const response = await request(app).get(`/pay/${project.reviewToken}?plan=pilot`).expect(303);
     expect(response.headers.location).toBe('https://checkout.stripe.com/c/pay/cs_1');
     const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
@@ -157,10 +171,12 @@ describe('payments', () => {
     const original = config.stripePilotCreditCoupon;
     try {
       config.stripePilotCreditCoupon = 'test_credit';
-      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_2' })));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ currency: 'usd', amount_total: 49900, url: 'https://checkout.stripe.com/c/pay/cs_2' })));
       await request(app).get('/pay/' + project.reviewToken + '?plan=membership').expect(303);
       const checkout = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
       expect(checkout.get('discounts[0][coupon]')).toBe('test_credit');
     } finally { config.stripePilotCreditCoupon = original; }
+    expect(html).toContain('Two recordings a month');
+    expect(html).toContain('$1,500/month');
   });
 });

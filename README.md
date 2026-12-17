@@ -1,8 +1,8 @@
 # Afterword Production Engine
 
-Afterword turns every expert recording a client releases into a reviewed B2B campaign (one active request at a time, delivered within 72 hours, unlimited revisions, $1,500/month): a premium guide, eight LinkedIn posts, three emails, and landing-page copy. The internal repository keeps its original `adforge-render` name; the customer-facing service is Afterword Monthly.
+Afterword turns expert recordings into reviewed B2B campaigns (a $499 first campaign, then $1,500/month for two recordings a month, each delivered within 72 hours with unlimited revisions): a premium guide, eight LinkedIn posts, three emails, and landing-page copy. The internal repository keeps its original `adforge-render` name; the customer-facing service is Afterword Monthly.
 
-It also includes the acquisition layer: import source-qualified prospects, score the fit, generate a private Campaign Preview and meeting-free outreach, approve the exact message, and track the prospect through reply, $500 pilot, and $1,500/month membership conversion.
+It also includes the acquisition layer: import source-qualified prospects, score the fit, generate a private Campaign Preview and meeting-free outreach, approve the exact message, and track the prospect through reply, the $499 first campaign, and $1,500/month membership conversion.
 
 ## What the client receives
 
@@ -11,8 +11,8 @@ Every campaign renders in the client's own design system: the palette is derived
 - **Premium guide (PDF):** cover, introduction with contents and page numbers, one page per section in one of four layouts (essay, framework, figure, comparison), a working checklist, and a back cover with the call to action. Overlong sections flow onto continuation pages.
 - **LinkedIn carousel:** a document-post PDF plus one PNG per slide (1080x1350).
 - **Post visuals:** one 1080x1350 card per LinkedIn post, built from its hook.
-- **Motion clips:** up to two 4:5 MP4 clips built only from verified material: a figure clip (counter, unit chart, payoff) and a quote clip.
-- **Clips from the recording:** when the client uploads the audio or video, up to two 15-55 second captioned clips cut around verified quotes, framed in the brand, loudness-normalised to -16 LUFS. Audio-only sources become audiograms. Captions use word-level timings from `OPENAI_CAPTION_MODEL` (default `whisper-1`), or estimated timings in demo mode.
+- **Motion clips:** up to two 4:5 MP4 clips built only from verified material: a figure clip (counter, unit chart, payoff) and a quote clip from the strongest standalone spoken line.
+- **Clips from the recording:** when the client uploads the audio or video, up to two 15-55 second captioned clips cut around the strongest standalone quotes, framed in the brand, loudness-normalised to -16 LUFS. Audio-only sources become audiograms. Captions use word-level timings from `OPENAI_CAPTION_MODEL` (default `whisper-1`), or estimated timings in demo mode.
 - **9:16 versions:** every clip and the trailer also come as a 1080x1920 file for Reels, Shorts and TikTok, padded in the clip's own background colour. Clips alternate between the dark and the paper theme.
 - **Guide mockups:** a standing book, an open spread and a tablet shot of the guide, rendered from its own pages in the client's palette (`mockups/`).
 - **Designed emails:** the three emails as send-ready HTML in the client's brand (tables and inline styles only), the first opening with the spread mockup, every call to action pointing at the hosted guide page. Paste into any ESP; replace `{{unsubscribe_url}}` with its merge tag. PNG previews are shown on the review page.
@@ -65,7 +65,7 @@ For live projects, set `OPENAI_API_KEY`. The content and transcription model nam
 
 ## Payments
 
-With the `STRIPE_*` variables set, the review page offers the $500 pilot through Stripe Checkout until the campaign is paid, and the $1,500/month membership once an approved campaign is paid. `GET /pay/:reviewToken?plan=pilot` (or `plan=membership`) sends a client straight to Checkout, so the link can go in an email. The signed webhook at `POST /api/stripe/webhook` unlocks downloads, records the customer and subscription, marks the linked prospect as won when a membership starts, and notes cancellations. Payments are never inferred from the redirect alone. Without Stripe configured, the operator still marks payment by hand (`POST /api/projects/:id/mark-paid`).
+With the `STRIPE_*` variables set, the review page offers the $499 first campaign through Stripe Checkout until the campaign is paid, and the $1,500/month membership (two recordings a month) once an approved campaign is paid. `GET /pay/:reviewToken?plan=pilot` (or `plan=membership`) sends a client straight to Checkout, so the link can go in an email. The signed webhook at `POST /api/stripe/webhook` unlocks downloads, records the customer and subscription, marks the linked prospect as won when a membership starts, and notes cancellations. Payments are never inferred from the redirect alone. Without Stripe configured, the operator still marks payment by hand (`POST /api/projects/:id/mark-paid`).
 
 Authenticated operator routes require `x-adforge-key: <ADFORGE_OPERATOR_KEY>`.
 
@@ -124,13 +124,13 @@ Do not expose the operator dashboard publicly without TLS and a strong key. Conf
 ## Pilot launch checklist
 
 - Set ADFORGE_POSTAL_ADDRESS to a valid physical business address before using outreach. Verify the sender and reply inbox. Use **Draft first email** on an imported prospect and enter a verified observation. Review and send the link-free introduction manually. Confirm only after sending. Record objections with **Do not contact**. Generate and approve the separate Campaign Preview after interest.
-- Check ADFORGE_PUBLIC_URL against the deployed engine. The desk reports configuration presence only. Use a test environment to confirm STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PILOT (USD 500 once) and STRIPE_PRICE_MEMBERSHIP (USD 1,500 monthly). Verify the signed webhook updates the right project.
+- Check ADFORGE_PUBLIC_URL against the deployed engine. The desk reports configuration presence only. Use a test environment to confirm STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PILOT (USD 499 once) and STRIPE_PRICE_MEMBERSHIP (USD 1,500 monthly). Verify the signed webhook updates the right project.
 - Add a recording or transcript. Copy the pilot checkout link or open a draft in the local email client. Only use **Confirm external payment** after confirming receipt outside Checkout. For unpaid previews use the separate sample action. A private sample consumes production credits.
-- Check the campaign and send the review link manually. Click **Mark review link sent** immediately after sending. This first timestamp is permanent across revisions. Configure STRIPE_PILOT_CREDIT_COUPON only after testing a one-time USD 500 discount on the membership product. The credit applies when checkout is opened during the next 14 days. Confirm USD 1,000 initially and USD 1,500 on renewal in Stripe. No coupon means no advertised credit in the review.
+- Check the campaign and send the review link manually. Click **Mark review link sent** immediately after sending. This first timestamp is permanent across revisions. Configure STRIPE_PILOT_CREDIT_COUPON only after testing a one-time USD 499 discount on the membership product. The credit applies when checkout is opened during the next 14 days. Confirm USD 1,001 initially and USD 1,500 on renewal in Stripe. No coupon means no advertised credit in the review.
 - Confirm approval, lead collection, file delivery, cancellation and full refund in test mode. Verify persistent storage survives restart. Repeat-member work still requires manual account checks.
 
 ## Pay from a Campaign Preview
 
-Verify the recipient, source, commercial brief and rights before attaching a real production. In Prospects, use **Attach real sample** for the same episode. When the live project is ready for client review or approved, has a recording or transcript, and Stripe pilot checkout is configured, all four buttons POST directly to the preview checkout. No intake is created. Concepts without a linked sample keep the application form. Confirm the price is USD 500 once in Stripe test mode before sending a link.
+Verify the recipient, source, commercial brief and rights before attaching a real production. In Prospects, use **Attach real sample** for the same episode. When the live project is ready for client review or approved, has a recording or transcript, and Stripe pilot checkout is configured, all four buttons POST directly to the preview checkout. No intake is created. Concepts without a linked sample keep the application form. Confirm the price is USD 499 once in Stripe test mode before sending a link.
 
 The return page waits for a signed payment event. Confirm **Paid** in the project, check the campaign, send the private review link to the confirmed client and mark it sent. Verify that links to the old checkout cannot trigger a new session after payment. Review delivery is still manual.

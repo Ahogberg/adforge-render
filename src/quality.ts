@@ -1,3 +1,4 @@
+import { spokenQuoteProblem } from './quote-quality.js';
 import { effectiveLayout, type CampaignBundle, type ClientMemory, type QualityReport } from './types.js';
 
 export const MAX_TRANSCRIPT_CHARS = 180_000;
@@ -21,6 +22,12 @@ export function inspectCampaign(bundle: CampaignBundle, transcript = '', memory?
   const banned = findPhrases(text, memory?.bannedPhrases ?? []);
   const generic = findPhrases(text, GENERIC_PHRASES);
   const quoteCount = bundle.sourceReferences.length + bundle.sections.filter((section) => section.pullQuote).length;
+  const weakPullQuotes = bundle.sections.flatMap((section) => {
+    const quote = section.pullQuote?.trim();
+    if (!quote) return [];
+    const problem = spokenQuoteProblem(quote);
+    return problem ? [{ quote, problem }] : [];
+  });
   const checks: QualityReport['checks'] = [
     { name: 'Complete monthly bundle', status: bundle.linkedinPosts.length === 8 && bundle.emails.length === 3 ? 'pass' : 'fail', detail: `${bundle.linkedinPosts.length} social posts and ${bundle.emails.length} emails generated.` },
     { name: 'Editorial depth', status: bundle.sections.length >= 4 ? 'pass' : 'fail', detail: `${bundle.sections.length} substantive guide sections generated.` },
@@ -36,6 +43,15 @@ export function inspectCampaign(bundle: CampaignBundle, transcript = '', memory?
         : unverified.length
           ? `${unverified.length} of ${quoteCount} quotes not found in the transcript: ${unverified.map((quote) => `“${quote.slice(0, 80)}”`).join('; ')}`
           : `${quoteCount} quotes matched the transcript.`,
+    },
+    {
+      name: 'Standalone pull quotes',
+      status: weakPullQuotes.length ? 'warning' : 'pass',
+      detail: weakPullQuotes.length
+        ? `${weakPullQuotes.length} pull ${weakPullQuotes.length === 1 ? 'quote does' : 'quotes do'} not stand alone: ${weakPullQuotes.map((item) => `“${item.quote.slice(0, 80)}” (${item.problem})`).join('; ')}`
+        : bundle.sections.some((section) => section.pullQuote)
+          ? 'Pull quotes are complete claims a stranger can follow.'
+          : 'No section pull quotes to judge.',
     },
     {
       name: 'Figures verified against source',

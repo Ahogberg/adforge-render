@@ -2,7 +2,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import Handlebars from 'handlebars';
 import { guidePageLive } from './guide-page.js';
-import { nextPlan, pilotCredit } from './stripe.js';
+import { nextPlan } from './stripe.js';
 import type { Project, ProjectArtifacts, ProjectStatus, VideoArtifact } from './types.js';
 
 /** Revisions per campaign. Unlimited by default (the membership promises unlimited revisions); set ADFORGE_CLIENT_REVISION_ROUNDS to cap it. */
@@ -42,11 +42,10 @@ export function reviewAssetFiles(artifacts: ProjectArtifacts | undefined, paid =
 function payOffer(project: Project) {
   const plan = nextPlan(project);
   if (!plan || (plan === 'membership' && project.status !== 'approved')) return undefined;
-  const expires = pilotCredit(project);
   const url = `/pay/${encodeURIComponent(project.reviewToken)}?plan=${plan}`;
   return plan === 'pilot'
-    ? { eyebrow: 'Afterword pilot · $500', text: 'Pay for the pilot to unlock the final files: the guide PDF, carousel, clips and calendar. Your money back if you would not publish it.', label: 'Pay $500 and unlock the files', url }
-    : { eyebrow: 'Every episode, one at a time', text: expires ? `Your $500 pilot credit applies if you open checkout before ${expires.slice(0, 16).replace('T', ' ')} UTC. First month $1,000, then $1,500/month. Cancel anytime.` : 'Send your next episode whenever it is out. Each campaign comes back within 72 hours, with unlimited revisions. Cancel anytime.', label: 'Start the membership · $1,500/month', url };
+    ? { eyebrow: 'First campaign · $499', text: 'Pay $499 once for this full campaign to unlock the final files: the guide PDF, carousel, clips and calendar. You decide when to publish.', label: 'Pay $499 and unlock the files', url }
+    : { eyebrow: 'Two recordings a month', text: 'Two recordings a month. Each campaign comes back within 72 hours, with unlimited revisions. Cancel anytime.', label: 'Start the membership · $1,500/month', url };
 }
 
 /**
@@ -125,7 +124,7 @@ export function renderReviewPage(project: Project, payment?: PaymentReturn): str
     statusLabel: STATUS_LABELS[project.status] ?? 'In production',
     revisionLabel: revisionsUsed >= CLIENT_REVISION_ROUNDS ? 'Revision rounds used' : Number.isFinite(CLIENT_REVISION_ROUNDS) ? `${CLIENT_REVISION_ROUNDS - revisionsUsed} revision round${CLIENT_REVISION_ROUNDS - revisionsUsed === 1 ? '' : 's'} left` : (revisionsUsed ? `Revision ${revisionsUsed + 1} · unlimited` : 'Unlimited revisions'),
     lockedMessage: project.status === 'approved'
-      ? (paid ? 'This campaign is approved and locked. Your final files are on their way.' : (nextPlan(project) ? 'Thank you for approving. Pay for the pilot above and the final files unlock right away.' : 'Thank you for approving. We will email you a payment link; the final files unlock as soon as it is paid.'))
+      ? (paid ? 'This campaign is approved and locked. Your final files are on their way.' : (nextPlan(project) ? 'Thank you for approving. Pay $499 above and the final files unlock right away.' : 'Thank you for approving. We will email you a payment link; the final files unlock as soon as it is paid.'))
       : 'Your changes are being applied. We will email you when the revised campaign is ready to review.',
   });
 }

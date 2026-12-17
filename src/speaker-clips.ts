@@ -4,6 +4,7 @@ import type { Browser } from 'playwright';
 import { transcribeWords, type TimedWord } from './ai.js';
 import { displayQuote, escapeHtml, type DesignSystem } from './design.js';
 import { ffmpegAvailable, probeUpload, runFfmpeg, verticalVersion } from './media.js';
+import { collectClipQuotes, rankSpokenQuotes, SPEAKER_QUOTE_MAX_WORDS } from './quote-quality.js';
 import { parseTimestamp, parseTranscriptSegments, type TranscriptSegment } from './quality.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import type { CampaignBundle, Project, VideoArtifact } from './types.js';
@@ -29,27 +30,34 @@ export interface ClipWindow {
 export interface Caption { start: number; end: number; text: string }
 
 /**
- * Picks up to two non-overlapping windows around verified quotes: pull quotes first (the
- * strongest lines in the guide), then the source references.
+ * Picks up to two non-overlapping windows around the strongest standalone quotes.
+ * Weak lines (replies, tag questions, vague referents, fragments) are never cut, even when
+ * they are the first pull quotes. The chosen windows are returned in the order they were said.
  */
-export function planSpeakerClips(bundle: CampaignBundle, transcript: string, mediaDuration: number): ClipWindow[] {
+export function planSpeakerClips(bundle: CampaignBundle, transcript: string, mediaDuration: number, options?: { expertName?: string }): ClipWindow[] {
   const segments = parseTranscriptSegments(transcript);
   if (!segments.length) return [];
-  const candidates = [
-    ...bundle.sections.filter((section) => section.pullQuote).map((section) => ({ quote: section.pullQuote as string, headline: section.title, timestamp: section.sourceTimestamp })),
-    ...bundle.sourceReferences.map((reference) => ({ quote: reference.quote, headline: reference.claim, timestamp: reference.timestamp })),
-  ];
+  const ranked = rankSpokenQuotes(collectClipQuotes(bundle), { segments, expertName: options?.expertName, maxWords: SPEAKER_QUOTE_MAX_WORDS });
   const windows: ClipWindow[] = [];
-  for (const candidate of candidates) {
+  for (const candidate of ranked) {
     if (windows.length >= MAX_CLIPS) break;
     const index = locateQuote(segments, candidate.quote, candidate.timestamp);
-    if (index < 0) continue;
+    if (index < 0 || !windowContainsQuote(segments, index, candidate.quote)) continue;
     const window = expandWindow(segments, index, candidate.quote, mediaDuration);
     if (!window) continue;
     if (windows.some((existing) => window.start < existing.end && existing.start < window.end)) continue;
     windows.push({ ...window, headline: candidate.headline, quote: candidate.quote, timestamp: formatClock(segments[index]?.start ?? window.start) });
   }
-  return windows;
+  return windows.sort((a, b) => a.start - b.start);
+}
+
+function windowContainsQuote(segments: TranscriptSegment[], index: number, quote: string): boolean {
+  const words = normalizeWords(quote);
+  const probeLength = Math.min(6, words.length);
+  if (probeLength < 4) return false;
+  const probe = words.slice(0, probeLength).join(' ');
+  const text = segments.slice(index, index + 6).map((segment) => normalizeWords(segment.text).join(' ')).join(' ');
+  return ` ${text} `.includes(` ${probe} `);
 }
 
 function normalizeWords(value: string): string[] {
@@ -203,8 +211,14 @@ export async function renderSpeakerClips(browser: Browser, project: Project, des
   if (!(await ffmpegAvailable())) return { clips: [], notes: ['Clips from the recording skipped: ffmpeg is not installed on this server.'] };
   const info = await probeUpload(project.sourceFile);
   if (!info.hasAudio) return { clips: [], notes: ['The uploaded source has no audio track, so no clips were cut from it.'] };
-  const windows = planSpeakerClips(project.bundle, project.transcript, info.durationSeconds);
-  if (!windows.length) return { clips: [], notes: ['No verified quote could be located in the timestamped transcript, so no clips were cut.'] };
+  const windows = planSpeakerClips(project.bundle, project.transcript, info.durationSeconds, { expertName: project.intake.expertName });
+  if (!windows.length) {
+    const ranked = rankSpokenQuotes(collectClipQuotes(project.bundle), { segments: parseTranscriptSegments(project.transcript), expertName: project.intake.expertName, maxWords: SPEAKER_QUOTE_MAX_WORDS });
+    const note = collectClipQuotes(project.bundle).length && !ranked.length
+      ? 'The quotes in this campaign do not stand alone, so no clip was cut from the recording.'
+      : 'No verified quote could be located in the timestamped transcript, so no clips were cut.';
+    return { clips: [], notes: [note] };
+  }
 
   const outDir = path.join(directory, 'clips');
   const workDir = path.join(outDir, '.work');
