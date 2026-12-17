@@ -96,13 +96,19 @@ describe('payments', () => {
     expect(sent.get('metadata[projectId]')).toBe(project.id);
     expect(sent.get('success_url')).toContain(path + '?confirming=1');
     expect(sent.toString()).not.toContain(project.reviewToken);
-    expect((await request(app).get(path + '?confirming=1')).text).toContain('confirming your payment');
+    const pending = (await request(app).get(path + '?confirming=1')).text;
+    expect(pending).toContain('confirming your payment');
+    expect(pending).toContain('?paymentStatus=1');
+    expect(pending).not.toContain('Get my full campaign');
+    await request(app).get(path + '?paymentStatus=1').expect('Cache-Control', /no-store/).expect(200, { paid: false });
     expect((await projects.get(project.id))?.paidAt).toBeUndefined();
     const body = JSON.stringify({ id: 'evt_' + project.id, type: 'checkout.session.completed', data: { object: {
       payment_status: 'paid', metadata: { projectId: project.id, plan: 'pilot' },
     } } });
     await request(app).post('/api/stripe/webhook').set('stripe-signature', sign(body)).set('content-type','application/json').send(body).expect(200);
     expect(await page()).toContain('Payment received');
+    await request(app).get(path + '?paymentStatus=1').expect(200, { paid: true });
+    expect((await request(app).get(path + '?confirming=1')).text).not.toContain('checkPayment');
     await post().expect(303);
     await projects.update(project.id, { refundedAt: new Date().toISOString() });
     expect(await page()).not.toContain('Get my full campaign');

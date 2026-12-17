@@ -173,6 +173,22 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       <a style="color:inherit" href="${escapeAttribute(config.marketingUrl)}/terms">Campaign terms and refund policy</a>`}
     </section>
   </main>
+  ${state === 'pending' ? `<script>
+    let attempts = 0;
+    async function checkPayment() {
+      try {
+        const response = await fetch('?paymentStatus=1', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        if (response.ok && (await response.json()).paid === true) {
+          location.reload();
+          return;
+        }
+      } catch { /* Retry temporary network errors. */ }
+      if (++attempts < 20) setTimeout(checkPayment, 3000);
+      else document.querySelector('.fine').textContent =
+        'Still waiting for confirmation. Please refresh this page or reply to your preview email for help. Do not pay again.';
+    }
+    setTimeout(checkPayment, 2000);
+  </script>` : ''}
 </body></html>`;
 }
 

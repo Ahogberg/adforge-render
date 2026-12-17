@@ -255,6 +255,9 @@ export async function createApp() {
     const sample = project?.prospectId === prospect.id ? previewSample(project) : undefined;
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Robots-Tag', 'noindex');
+    if (request.query.paymentStatus === '1') {
+      return response.json({ paid: state === 'paid' });
+    }
     response.type('html').send(renderProspectPreview(prospect, sample, state === 'checkout' && request.query.confirming === '1' ? 'pending' : state));
     void recordPreviewView(prospect.id).catch((error: unknown) => console.error('Preview view tracking failed:', error));
   }));
