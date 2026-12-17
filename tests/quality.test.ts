@@ -70,6 +70,23 @@ describe('quote verification', () => {
     expect(report.checks.find((check) => check.name === 'Quotes verified against source')?.status).toBe('pass');
   });
 
+  it('warns on a filler pull quote without failing verbatim grounding', () => {
+    const bundle = validBundle();
+    const filler = "We're trying to validate what was presented to us, right?";
+    bundle.sections[0]!.pullQuote = filler;
+    bundle.sourceReferences = [{ claim: 'Thesis', quote: 'Most teams already have more expertise than they publish.', speaker: 'Expert', timestamp: '00:08' }];
+    const spoken = [
+      `[00:00] Expert: ${filler}`,
+      '[00:08] Expert: Most teams already have more expertise than they publish.',
+    ].join('\n');
+    const report = inspectCampaign(bundle, spoken);
+    expect(report.blockers).not.toContain('Quotes verified against source');
+    expect(report.checks.find((check) => check.name === 'Quotes verified against source')?.status).toBe('pass');
+    const standalone = report.checks.find((check) => check.name === 'Standalone pull quotes');
+    expect(standalone?.status).toBe('warning');
+    expect(standalone?.detail).toContain(filler);
+  });
+
   it('blocks delivery when a quote is not in the source', () => {
     const bundle = validBundle();
     bundle.sections[1]!.pullQuote = 'Our clients grew revenue by 40 percent in one quarter.';

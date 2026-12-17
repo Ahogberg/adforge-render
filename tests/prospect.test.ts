@@ -31,6 +31,10 @@ describe('prospect generation', () => {
     expect(result.preview.articleAngles).toHaveLength(3);
     expect(result.preview.linkedinHooks).toHaveLength(3);
     expect(result.preview.outreachBody).not.toMatch(/book a (call|meeting)/i);
+    expect(result.preview.outreachBody).toContain('$499');
+    expect(result.preview.outreachBody).toContain('$1,500/month');
+    expect(result.preview.outreachBody).toMatch(/two recordings a month/i);
+    expect(result.preview.outreachBody).not.toMatch(/\$500|one request at a time/i);
   });
 
   it('renders a private preview and blocks live email without operator approval', async () => {
@@ -44,6 +48,10 @@ describe('prospect generation', () => {
     expect(html).toContain('Private campaign preview');
     expect(html).toContain('Afterword');
     expect(html).toContain('Thirteen finished assets');
+    expect(html).toContain('$499');
+    expect(html).toContain('two recordings a month');
+    expect(html).not.toContain('$500');
+    expect(html).not.toContain('One request at a time');
     await expect(sendProspectEmail(prospect)).rejects.toThrow('Operator approval');
   });
 

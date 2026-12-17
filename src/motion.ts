@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { Browser } from 'playwright';
 import { displayQuote, escapeHtml, unitRatio, type DesignSystem } from './design.js';
 import { audioEnvelope, encodeJpegFrames, ffmpegAvailable, probeUpload, verticalVersion } from './media.js';
+import { parseTranscriptSegments } from './quality.js';
+import { collectClipQuotes, MOTION_QUOTE_MAX_WORDS, quoteKey, rankSpokenQuotes } from './quote-quality.js';
 import { locateSpokenQuote, type SpokenQuote } from './speaker-clips.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import { effectiveLayout, type CampaignBundle, type Project, type VideoArtifact } from './types.js';
@@ -27,23 +29,22 @@ export function sceneTheme(spec: MotionSpec): SceneTheme {
 }
 
 /**
- * Chooses the clips from content that already passed the source checks: guide figures
- * (verified near their timestamp) and pull quotes (verified verbatim). Nothing new is written.
+ * Chooses the clips from content that already passed the source checks: one guide figure
+ * (verified near its timestamp) and the strongest standalone spoken line. Nothing new is written.
+ * The figure's own pull quote is skipped so the two clips are different moments.
  */
-export function planMotionClips(bundle: CampaignBundle): MotionSpec[] {
+export function planMotionClips(bundle: CampaignBundle, options?: { transcript?: string; expertName?: string }): MotionSpec[] {
   const specs: MotionSpec[] = [];
   const statSection = bundle.sections.find((section) => effectiveLayout(section) === 'stat' && section.stat);
   if (statSection?.stat) {
     specs.push({ kind: 'stat', setup: statSection.stat.context, value: statSection.stat.value, label: statSection.stat.label, payoff: statSection.title, timestamp: statSection.stat.sourceTimestamp });
   }
-  const quotes = bundle.sections
-    .filter((section) => section !== statSection && section.pullQuote)
-    .map((section) => ({ quote: section.pullQuote as string, timestamp: section.sourceTimestamp }))
-    .filter(({ quote }) => { const words = quote.trim().split(/\s+/).length; return words >= 5 && words <= 28; })
-    // A reply to an unseen question ("Neither. It's…") makes no sense as a standalone clip.
-    .filter(({ quote }) => !STANDALONE_FAILS.test(quote.trim().replace(/^["“”']+/, '')))
-    // Complete sentences make better clips than fragments; shorter quotes read better in motion.
-    .sort((a, b) => Number(/^[a-z]/.test(a.quote)) - Number(/^[a-z]/.test(b.quote)) || a.quote.length - b.quote.length);
+  const statQuote = statSection?.pullQuote ? quoteKey(statSection.pullQuote) : '';
+  const segments = options?.transcript ? parseTranscriptSegments(options.transcript) : undefined;
+  const quotes = rankSpokenQuotes(
+    collectClipQuotes(bundle).filter((candidate) => !statQuote || quoteKey(candidate.quote) !== statQuote),
+    { segments, expertName: options?.expertName, maxWords: MOTION_QUOTE_MAX_WORDS },
+  );
   for (const quote of quotes) {
     if (specs.length >= MAX_CLIPS) break;
     specs.push({ kind: 'quote', quote: quote.quote, timestamp: quote.timestamp });
@@ -51,11 +52,9 @@ export function planMotionClips(bundle: CampaignBundle): MotionSpec[] {
   return specs.slice(0, MAX_CLIPS);
 }
 
-const STANDALONE_FAILS = /^(neither|yes|no|nope|exactly|right|well|absolutely|sure)\b/i;
-
 export async function renderMotionClips(browser: Browser, project: Project, design: DesignSystem, directory: string): Promise<{ clips: VideoArtifact[]; notes: string[] }> {
   if (!project.bundle) return { clips: [], notes: [] };
-  const specs = planMotionClips(project.bundle);
+  const specs = planMotionClips(project.bundle, { transcript: project.transcript, expertName: project.intake.expertName });
   if (!specs.length) return { clips: [], notes: ['No verified figure or pull quote suitable for a motion clip.'] };
   if (!(await ffmpegAvailable())) return { clips: [], notes: ['Motion clips skipped: ffmpeg is not installed on this server.'] };
   const outDir = path.join(directory, 'motion');
