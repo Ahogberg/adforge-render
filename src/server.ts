@@ -1,3 +1,4 @@
+import { checkCheckout } from './checkout-check.js';
 import { monitorPrices } from './stripe-health.js';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -45,6 +46,8 @@ const csvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 
 export async function createApp() {
   const stripePrices = monitorPrices();
+  let checkoutCheck = 'checking';
+  if (process.env.NODE_ENV === 'production') void checkCheckout().then(value => { checkoutCheck = value; }).catch(() => { checkoutCheck = 'unknown'; });
   await store.initialize();
   await prospectStore.initialize();
   await clientStore.initialize();
@@ -81,7 +84,7 @@ export async function createApp() {
   app.get('/health', (_request, response) => response.json({
     status: 'ok',
     service: 'adforge-production-engine',
-    stripePrices,
+    stripePrices, checkoutCheck,
     mode: config.openaiKey ? 'live' : 'demo',
     outreach: outreachSendsAutomatically() ? 'resend' : 'manual',
     applicationEmails: config.resendKey && config.intakeFrom ? 'on' : 'off',
