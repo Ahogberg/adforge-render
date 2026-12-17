@@ -79,7 +79,10 @@ describe('payments', () => {
     await post().expect(303); // missing source
     await projects.update(project.id, { transcript: 'Sam: Pricing changes fail in the handover. '.repeat(10) });
     const html = await page();
-    expect(html.match(/Pay \$500 via Stripe/g)).toHaveLength(4);
+    expect(html.match(/Get my full campaign/g)).toHaveLength(4);
+    expect(html).toContain('$500 once');
+    expect(html).toContain('Review your campaign within 72 hours');
+    expect(html).not.toContain('Pay $500 via Stripe');
     expect(html).not.toContain('/apply');
     expect(html).not.toContain(project.reviewToken);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -99,7 +102,7 @@ describe('payments', () => {
     expect(await page()).toContain('Payment received');
     await post().expect(303);
     await projects.update(project.id, { refundedAt: new Date().toISOString() });
-    expect(await page()).not.toContain('Pay $500');
+    expect(await page()).not.toContain('Get my full campaign');
     await post().expect(303);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

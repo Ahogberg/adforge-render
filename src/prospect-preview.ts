@@ -55,12 +55,13 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   const action = (placement: string) => {
     if (notice) return '';
     if (state === 'checkout') return `<form method="post" action="${escapeAttribute(checkout)}">
-      <button class="pilot" type="submit" data-placement="${placement}">Pay $500 via Stripe <span aria-hidden="true">→</span></button>
+      ${placement === 'nav' ? '<span class="nav-price">$500 once</span>' : ''}
+      <button class="pilot" type="submit" data-placement="${placement}">Get my full campaign <span aria-hidden="true">→</span></button>
     </form>`;
     return `<a class="pilot" data-placement="${placement}" href="${applyUrl}">Apply for the $500 pilot <span aria-hidden="true">→</span></a>`;
   };
   const nextStep = notice ? '' : `<aside class="next"><div><strong>Want the full campaign?</strong>
-    <p>One episode, one payment. No subscription required.</p></div>${action('proof')}</aside>`;
+    <p>$500 for this episode. No subscription required.</p></div>${action('proof')}</aside>`;
   const hasSample = Boolean(sample?.pages.length || sample?.clip || sample?.posts.length);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -83,6 +84,8 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   .logo small{font:13px var(--font-text);border-left:1px solid var(--rule);padding-left:18px;margin-left:18px;color:var(--muted)}
   .pilot{border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:14px;text-decoration:none;background:var(--accent-text);color:white;padding:15px 23px;font:600 16px/1.3 var(--font-text);border-radius:6px;min-height:44px}
   .pilot:hover{background:var(--dark)}.pilot:focus-visible{outline-color:var(--ink)}
+  .bar form{display:flex;align-items:center;gap:14px}
+  .nav-price{font-size:14px;white-space:nowrap}
   .bar .pilot{font-size:14px;padding:10px 16px;background:transparent;border:1px solid var(--accent-text);color:var(--accent-text)}
   .bar .pilot:hover{background:var(--accent-text);color:white}
   .hero{padding:clamp(36px,6vw,84px) 0;display:grid;grid-template-columns:1.35fr 1fr;gap:7%;align-items:center}
@@ -118,11 +121,13 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   .cta h2{font-size:clamp(34px,4vw,54px)}.cta p{max-width:620px;margin:18px auto 26px}
   .cta .pilot{background:var(--paper);color:var(--accent-text)}.cta .pilot:hover{background:white}.cta .pilot:focus-visible{outline-color:white}
   @media(max-width:760px){
+    .bar form{gap:7px}.nav-price{font-size:12px}
     .logo small{display:none}.bar{gap:6px}.logo{font-size:20px}.bar .pilot{font-size:13px;padding:10px;gap:6px}
     .hero,.section-head,.grid,.posts,.sample{grid-template-columns:minmax(0,1fr);gap:20px}
     .hero{gap:32px}.hero .pilot,.next .pilot{width:100%}.why{font-size:16px}
     .next{align-items:stretch;flex-direction:column;padding:20px}.bundle{grid-template-columns:repeat(2,1fr);gap:10px}.bundle div{padding:14px}
   }
+  @media(max-width:380px){.nav-price{display:none}}
 </style></head>
 <body>
   <nav class="nav"><div class="bar"><div class="logo">Afterword<b>.</b><small>Private campaign preview</small></div>${state === 'paid' ? '<strong>Paid</strong>' : action('nav')}</div></nav>
@@ -133,7 +138,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
         <h1>${escapeHtml(preview.campaignAngle)}</h1>
         <p class="why">${escapeHtml(preview.whyNow)}</p>
         ${action('hero')}
-        <p class="fine">${notice || (state === 'checkout' ? 'One payment. No subscription. We already have your episode.' : 'Apply now. Pay only after we confirm the fit by email.')}</p>
+        <p class="fine">${notice || (state === 'checkout' ? '$500 once. Review your campaign within 72 hours. No subscription.' : 'Apply now. Pay only after we confirm the fit by email.')}</p>
       </div>
       ${sample?.cover ? `<aside class="cover-shot"><img src="${escapeAttribute(asset(sample.cover))}" alt="${escapeAttribute(preview.guideTitle)}"></aside>` : `
       <aside class="cover">
@@ -159,9 +164,9 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       <div class="bundle"><div><b>01</b>Branded guide</div><div><b>08</b>LinkedIn posts</div><div><b>03</b>Follow-up emails</div><div><b>01</b>Landing page</div></div>
     </section>
     <section class="cta">
-      ${notice ? `<h2>${notice}</h2>` : `<h2>Start with this episode for $500</h2>
+      ${notice ? `<h2>${notice}</h2>` : `<h2>Your full campaign for $500</h2>
       <p>${state === 'checkout'
-        ? 'We have your recording or transcript. Pay securely through Stripe and we’ll email your private review link within 72 hours. Nothing goes public without your approval.'
+        ? 'We already have your episode. After checkout, we’ll finish your campaign and email you a private review link within 72 hours. You decide what goes live.'
         : 'Apply with your episode details. We’ll reply within 24 hours to confirm the direction and request the recording or transcript. Once we have your payment and complete brief, you’ll get a private review link within 72 hours.'}</p>
       ${action('end')}
       <p>If you wouldn’t publish the campaign, we’ll refund the $500. The pilot is a one-time purchase. Monthly service is optional at $1,500.</p>
