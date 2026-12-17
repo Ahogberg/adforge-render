@@ -56,12 +56,19 @@ export class ProductionPipeline {
       await this.store.setStatus(projectId, 'transcribing', 16, 'Preparing and transcribing the source');
       let transcript = project.transcript;
       if (!transcript && project.sourceFile) transcript = await transcribeFile(project.sourceFile);
+      const mediaTranscript = transcript;
+      if (project.worksheet) {
+        const { notes, sections } = project.worksheet;
+        transcript = [transcript, 'Publisher episode notes (not verbatim speech):', notes,
+          'Editorial worksheet (original suggestions, never quote as speech):',
+          ...sections.map(s => s.heading + '\n' + s.text)].filter(Boolean).join('\n\n');
+      }
       if (!transcript) {
         // Demo projects have no upload; never send a placeholder path to the transcription API.
         if (project.mode === 'demo') transcript = demoSourceTranscript();
         else throw new Error('A source upload or transcript is required before production can begin. Add the recording or transcript to this project, then run it again.');
       }
-      project = await this.store.update(projectId, { transcript });
+      project = await this.store.update(projectId, { transcript: project.worksheet ? mediaTranscript : transcript });
 
       await this.store.setStatus(projectId, 'extracting', 32, 'Extracting brand and source signals');
       let brand: BrandProfile;

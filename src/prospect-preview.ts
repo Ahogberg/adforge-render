@@ -1,10 +1,11 @@
 import path from 'node:path';
 import { designSystemFor, waveformSvg } from './design.js';
 import { config } from './config.js';
-import type { Project, Prospect, VideoArtifact } from './types.js';
+import type { Worksheet, Project, Prospect, VideoArtifact } from './types.js';
 
 /** The real pieces of a finished production shown on a Campaign Preview. */
 export interface PreviewSample {
+  sections?: Worksheet['sections'];
   cover?: string;
   pages: string[];
   clip?: { file: string; poster: string; title: string; vertical: boolean };
@@ -101,6 +102,10 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   .cover small,.cover footer{color:var(--accent-on-dark);font-weight:600}
   .cover footer{padding-top:16px;border-top:1px solid var(--rule-on-dark)}
   .section{padding:clamp(40px,6vw,80px) 0;border-top:1px solid var(--rule)}
+  .worksheet{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:18px}
+  .worksheet article{background:var(--tint);padding:30px;border-top:4px solid var(--accent)}
+  .worksheet b{color:var(--accent-text);letter-spacing:.1em;font-size:13px}
+  .worksheet h3{font-size:27px;margin:20px 0 14px}
   .section-head{display:grid;grid-template-columns:1fr 1fr;gap:6%;margin-bottom:32px}
   .section h2{font-size:clamp(30px,3.8vw,48px)}
   .source{font:var(--display-weight) 24px/1.4 var(--font-display);border-left:4px solid var(--accent);padding:24px;background:var(--tint)}
@@ -148,6 +153,8 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       </aside>`}
     </section>
     ${sample && (sample.pages.length || sample.clip) ? sampleSection(sample, asset, prospect.input.sourceTitle) : ''}
+    ${sample?.sections ? `<section class="section"><div class="section-head"><h2>Inside the guide</h2><p>${escapeHtml(preview.guideSubtitle)}</p></div>
+    <div class="worksheet">${sample.sections.map((s, i) => `<article><b>0${i + 1} / 03</b><h3>${escapeHtml(s.heading)}</h3><p>${escapeHtml(s.text)}</p></article>`).join('')}</div></section>` : ''}
     ${sample?.posts.length ? postsSection(sample, asset) : ''}
     ${hasSample ? nextStep : ''}
     <section class="section">
@@ -166,7 +173,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
     <section class="cta">
       ${notice ? `<h2>${notice}</h2>` : `<h2>Your full campaign for $499</h2>
       <p>${state === 'checkout'
-        ? 'We already have your episode. After checkout, we’ll finish your campaign and email you a private review link within 72 hours. You decide what goes live.'
+        ? sample?.sections ? 'We’ll use the published episode notes and the worksheet above to build your campaign. After checkout, we’ll email a private review link within 72 hours. You decide what goes live.' : 'We already have your episode. After checkout, we’ll finish your campaign and email you a private review link within 72 hours. You decide what goes live.'
         : 'Apply with your episode details. We’ll reply within 24 hours to confirm the direction and request the recording or transcript. Once we have your payment and complete brief, you’ll get a private review link within 72 hours.'}</p>
       ${action('end')}
       <p>The first campaign is a one-time purchase. An optional $1,500 monthly membership covers two recordings a month.</p>
@@ -204,7 +211,7 @@ function sampleSection(sample: PreviewSample, asset: (file: string) => string, s
 
 function postsSection(sample: PreviewSample, asset: (file: string) => string): string {
   const posts = sample.posts.map((post, index) => `<article class="post">${post.card ? `<img src="${escapeAttribute(asset(post.card))}" alt="Visual for LinkedIn post ${index + 1}" loading="lazy">` : ''}<div><h3>${escapeHtml(post.hook)}</h3><p>${escapeHtml(post.body)}</p><p class="post-cta">${escapeHtml(post.cta)}</p></div></article>`).join('');
-  return `<section class="section"><div class="section-head"><h2>Two of the eight LinkedIn posts.</h2><p>Written from the same episode, each with its own visual in your brand. Ready to publish as they are.</p></div><div class="posts">${posts}</div></section>`;
+  return `<section class="section"><div class="section-head"><h2>Two of the eight LinkedIn posts.</h2><p>${sample.sections ? 'Two ways to introduce the guide to your audience.' : 'Written from the same episode, each with its own visual in your brand. Ready to publish as they are.'}</p></div><div class="posts">${posts}</div></section>`;
 }
 
 export function renderUnsubscribePage(companyName: string): string {

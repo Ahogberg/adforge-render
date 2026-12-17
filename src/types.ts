@@ -233,7 +233,25 @@ export interface GuideLead {
   at: string;
 }
 
+// A commissioned campaign can start from an editor's original worksheet and
+// published episode notes. Keep both separate from recordings and transcripts.
+export const worksheetSchema = z.object({
+  sourceUrl: z.string().url().startsWith('https://'),
+  notes: z.string().trim().min(350).max(16000),
+  sections: z.array(z.object({
+    heading: z.string().trim().min(3).max(100),
+    text: z.string().trim().min(60).max(800),
+  })).length(3),
+  posts: z.array(z.object({
+    hook: z.string().trim().min(5).max(180),
+    body: z.string().trim().min(60).max(1200),
+    cta: z.string().trim().min(5).max(180),
+  })).length(2),
+});
+export type Worksheet = z.infer<typeof worksheetSchema>;
+
 export interface Project {
+  worksheet?: Worksheet;
   id: string;
   intake: Intake;
   status: ProjectStatus;

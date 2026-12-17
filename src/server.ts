@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -21,7 +22,7 @@ import { ProspectStore, SuppressedContactError } from './prospect-store.js';
 import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
 import { ProjectStore } from './store.js';
 import { paymentsEnabled, createCheckout, paymentIntentOf, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
-import { clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
+import { worksheetSchema, prospectPreviewSchema, prospectQualificationSchema, clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
 mkdirSync(config.artifactDir, { recursive: true });
@@ -65,6 +66,11 @@ export async function createApp() {
     if (!project) return response.json({ received: true });
     const update = paymentUpdate(event, project);
     if (!update) return response.json({ received: true });
+    if (project.worksheet && !project.paidAt && update.patch.paidAt) {
+      const buyer = z.object({ email: z.string().email().max(200) }).safeParse(event.data.object.customer_details);
+      if (buyer.success) update.patch.intake = { ...project.intake, contactEmail: buyer.data.email };
+      update.message = 'Worksheet campaign paid through Stripe. Prepare the private review within 72 hours.';
+    }
     const updated = await store.update(project.id, update.patch, { type: 'note', message: update.message });
     if (updated.prospectId && update.patch.membershipStartedAt) {
       await prospectStore.update(updated.prospectId, { status: 'won', conversionValue: 1500 }, { type: 'conversion', message: 'Started the $1,500/month membership' }).catch(() => undefined);
@@ -225,7 +231,8 @@ export async function createApp() {
       if (project && project.prospectId === prospect.id && !project.refundedAt) {
         if (project.paidAt) state = 'paid';
         else if (project.mode === 'live' && prospect.mode === 'live' && hasSource(project) &&
-          reviewAvailable(project) && ['client-review', 'approved'].includes(project.status) &&
+          ((project.worksheet && project.status === 'intake' && project.worksheet.sourceUrl === prospect.input.sourceUrl) ||
+            (reviewAvailable(project) && ['client-review', 'approved'].includes(project.status))) &&
           (!prospect.appliedProjectId || prospect.appliedProjectId === project.id) &&
           paymentsEnabled('pilot')) state = 'checkout';
       }
@@ -234,7 +241,12 @@ export async function createApp() {
   }
 
   // Never start checkout on GET: private links are visited by mail scanners.
-  app.post('/preview/:token/checkout', intakeLimiter, asyncHandler(async (request, response) => {
+  // Shared office networks can open several independent proposals. Limit each
+  // separately and retain an overall IP cap for arbitrary token requests.
+  const previewLimit = rateLimit({ windowMs: 3600000, limit: 40 });
+  const proposalLimit = rateLimit({ windowMs: 3600000, limit: 10,
+    keyGenerator: req => JSON.stringify([req.ip, req.params.token]) });
+  app.post('/preview/:token/checkout', previewLimit, proposalLimit, asyncHandler(async (request, response) => {
     const order = await previewOrder(param(request, 'token'));
     response.setHeader('Cache-Control', 'private, no-store');
     if (!order) return response.status(404).send('Campaign Preview is not available.');
@@ -252,7 +264,10 @@ export async function createApp() {
     const order = await previewOrder(param(request, 'token'));
     if (!order) return response.status(404).send('Campaign Preview is not available.');
     const { prospect, project, state } = order;
-    const sample = project?.prospectId === prospect.id ? previewSample(project) : undefined;
+    const linked = project?.prospectId === prospect.id ? project : undefined;
+    const sample = previewSample(linked) ?? (linked?.worksheet ? {
+      pages: [], posts: linked.worksheet.posts, sections: linked.worksheet.sections,
+    } : undefined);
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Robots-Tag', 'noindex');
     if (request.query.paymentStatus === '1') {
@@ -334,6 +349,45 @@ export async function createApp() {
     response.status(202).json({ status: 'queued' });
   }));
   // Attaches (or with projectId null, detaches) a finished production of the prospect's own episode as the preview sample.
+  // Publish an editor-written sample without running production, sending
+  // application emails or granting access to the private client review.
+  const publishing = new Set<string>();
+  app.post('/api/prospects/:id/worksheet', asyncHandler(async (request, response) => {
+    const id = param(request, 'id');
+    if (publishing.has(id)) return response.status(409).json({ error: 'Already publishing' });
+    publishing.add(id);
+    try {
+      const prospect = await prospectStore.get(id);
+      if (!prospect || prospect.mode !== 'live' || prospect.status !== 'imported' ||
+          prospect.sampleProjectId || prospect.appliedProjectId || await prospectStore.isSuppressed(prospect.input.contactEmail)) {
+        return response.status(409).json({ error: 'Requires an unlinked, active live import' });
+      }
+      const { input } = prospect;
+      const { worksheet, preview, qualification, primaryColor, transcript } = z.object({
+        worksheet: worksheetSchema, preview: prospectPreviewSchema, qualification: prospectQualificationSchema,
+        primaryColor: intakeSchema.shape.primaryColor, transcript: intakeSchema.shape.transcript,
+      }).parse(request.body);
+      if (worksheet.sourceUrl !== input.sourceUrl || !paymentsEnabled('pilot') || !config.openaiKey) {
+        return response.status(409).json({ error: 'Check episode, production and checkout settings' });
+      }
+      // A buyer reached by a form or LinkedIn supplies their address at checkout.
+      const intake = intakeSchema.extend({ contactEmail: prospectInputSchema.shape.contactEmail }).parse({
+        ...input, episodeTitle: input.sourceTitle, sourceType: 'podcast', primaryColor, transcript,
+        audience: qualification.likelyAudience, offer: qualification.likelyOffer,
+        callToAction: input.offerHint, toneNotes: 'Develop the worksheet “' + preview.guideTitle + '”. Keep editorial suggestions separate from speaker statements.',
+      });
+      const project = await store.create(intake, 'live');
+      await store.update(project.id, { prospectId: id, worksheet }, { type: 'note', message: 'Editorial sample. Check source and purchaser before delivery.' });
+      await prospectStore.update(id, {
+        preview, qualification, status: 'preview-ready', sampleProjectId: project.id,
+        brand: { title: input.companyName, description: '', logoUrl: '', primaryColor,
+          backgroundColor: '#ffffff', textColor: '#142029', fontFamily: 'Arial',
+          headingFontFamily: 'Georgia', borderRadius: '4px', voiceSample: '', sourceUrl: input.website },
+      }, { type: 'status', message: 'Private worksheet published for one-time checkout' });
+      response.status(201).json({ projectId: project.id });
+    } finally { publishing.delete(id); }
+  }));
+
   app.post('/api/prospects/:id/sample', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
     const prospect = await prospectStore.get(id);
@@ -516,7 +570,7 @@ export async function createApp() {
 }
 
 function hasSource(project: Project): boolean {
-  return Boolean(project.transcript?.trim() || project.sourceFile);
+  return Boolean(project.transcript?.trim() || project.sourceFile || project.worksheet);
 }
 
 function paymentReturn(request: Request): PaymentReturn {

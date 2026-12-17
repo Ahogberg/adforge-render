@@ -208,3 +208,46 @@ describe('payments', () => {
     expect(html).toContain('$1,500/month');
   });
 });
+
+describe('editor-written campaign checkout', () => {
+  it('requires an operator, a matching source and a unique project, then records the payer', async () => {
+    const old = config.openaiKey;
+    try {
+      config.openaiKey = 'test';
+      const prospects = new ProspectStore();
+      const lead = await prospects.create(prospectInputSchema.parse({
+        companyName: 'Editorial', website: 'https://example.com', contactName: 'Editorial team',
+        sourceUrl: 'https://example.com/' + crypto.randomUUID(), sourceTitle: 'Episode', sourceSummary: 'An episode about the timing of a deal.',
+        offerHint: 'Plan your transaction',
+      }), 'live');
+      const path = '/preview/' + lead.previewToken;
+      const endpoint = '/api/prospects/' + lead.id + '/worksheet';
+      const publish = () => request(app).post(endpoint).set('x-adforge-key', 'local-adforge-demo');
+      const payload = {
+        worksheet: { notes: 'Source notes. '.repeat(40), sourceUrl: 'https://example.com/wrong',
+          sections: Array(3).fill({ heading: 'Worksheet', text: 'Consider your exit. '.repeat(5) }),
+          posts: Array(2).fill({ hook: 'First question', body: 'Prepare early. '.repeat(8), cta: 'Read the guide' }) },
+        qualification: { score: 80, tier: 'A', risks: [], fitReasons: ['a','b'], likelyAudience: 'Owners', likelyOffer: 'Advice', sourceSignal: 'Exit', personalizationAngle: 'Plan' },
+        preview: { campaignAngle: 'The question', guideTitle: 'Exit guide', guideSubtitle: 'Planning', whyNow: 'Timing', sourceMoment: 'Handover',
+          articleAngles: ['a','b','c'], linkedinHooks: ['a','b','c'], outreachSubject: 'Exit', outreachBody: 'Body' },
+      };
+      await request(app).post(endpoint).send(payload).expect(401);
+      await publish().send(payload).expect(409);
+      payload.worksheet.sourceUrl = lead.input.sourceUrl;
+      const { body: { projectId } } = await publish().send(payload).expect(201);
+      await publish().send(payload).expect(409);
+      const html = (await request(app).get(path).expect(200)).text;
+      expect(html).toContain('Inside the guide');
+      expect(html).not.toContain('Source notes.');
+      expect(html.match(/Get my full campaign/g)).toHaveLength(4);
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ currency:'usd',amount_total:49900,url:'https://checkout.stripe.com/test' }));
+      await request(app).post(path+'/checkout').expect(303).expect('location','https://checkout.stripe.com/test');
+      const body = JSON.stringify({ id: 'evt_'+projectId, type:'checkout.session.completed', data:{ object:{
+        payment_status:'paid', customer_details:{email:'buyer@example.com'}, metadata:{projectId,plan:'pilot'}
+      }}});
+      await request(app).post('/api/stripe/webhook').set('stripe-signature', sign(body)).set('content-type','application/json').send(body).expect(200);
+      expect((await projects.get(projectId))?.intake.contactEmail).toBe('buyer@example.com');
+      expect((await request(app).get(path)).text).toContain('Payment received');
+    } finally { config.openaiKey = old; }
+  });
+});
