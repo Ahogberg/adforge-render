@@ -29,23 +29,27 @@ export function pilotCredit(project: Project, now = Date.now()): string | undefi
 }
 
 /** Creates a Stripe Checkout Session and returns its hosted URL. */
-export async function createCheckout(project: Project, plan: Plan): Promise<string> {
+export async function createCheckout(project: Project, plan: Plan, previewToken?: string): Promise<string> {
   const price = plan === 'pilot' ? config.stripePilotPrice : config.stripeMembershipPrice;
   if (!config.stripeSecretKey || !price) throw new Error(`Payments for the ${plan} are not configured`);
   const reviewUrl = `${config.publicUrl}/review/${encodeURIComponent(project.reviewToken)}`;
+  // The preview is shareable. Keep private review credentials out of its checkout.
+  const returnUrl = previewToken ? `${config.previewBaseUrl}/${encodeURIComponent(previewToken)}` : reviewUrl;
   const form = new URLSearchParams({
     mode: plan === 'pilot' ? 'payment' : 'subscription',
     'line_items[0][price]': price,
     'line_items[0][quantity]': '1',
-    success_url: `${reviewUrl}?paid=${plan}`,
-    cancel_url: `${reviewUrl}?payment=cancelled`,
+    success_url: previewToken ? `${returnUrl}?confirming=1` : `${reviewUrl}?paid=${plan}`,
+    cancel_url: `${returnUrl}?payment=cancelled`,
     client_reference_id: project.id,
     'metadata[projectId]': project.id,
     'metadata[plan]': plan,
     billing_address_collection: 'auto',
   });
-  if (project.stripeCustomerId) form.set('customer', project.stripeCustomerId);
-  else if (project.intake.contactEmail) form.set('customer_email', project.intake.contactEmail);
+  if (!previewToken) {
+    if (project.stripeCustomerId) form.set('customer', project.stripeCustomerId);
+    else if (project.intake.contactEmail) form.set('customer_email', project.intake.contactEmail);
+  }
   if (plan === 'pilot') {
     form.set('customer_creation', 'always');
     form.set('payment_intent_data[metadata][projectId]', project.id);
@@ -57,7 +61,11 @@ export async function createCheckout(project: Project, plan: Plan): Promise<stri
   }
   const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${config.stripeSecretKey}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers: {
+      Authorization: `Bearer ${config.stripeSecretKey}`, 'Content-Type': 'application/x-www-form-urlencoded',
+      // Repeated clicks during the same ten-minute interval share a Stripe session.
+      ...(previewToken ? { 'Idempotency-Key': `preview-${project.id}-${Math.floor(Date.now() / 600000)}` } : {}),
+    },
     body: form,
   });
   const body = await response.json() as { url?: string; error?: { message?: string } };

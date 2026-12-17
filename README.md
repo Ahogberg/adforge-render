@@ -128,3 +128,9 @@ Do not expose the operator dashboard publicly without TLS and a strong key. Conf
 - Add a recording or transcript. Copy the pilot checkout link or open a draft in the local email client. Only use **Confirm external payment** after confirming receipt outside Checkout. For unpaid previews use the separate sample action. A private sample consumes production credits.
 - Check the campaign and send the review link manually. Click **Mark review link sent** immediately after sending. This first timestamp is permanent across revisions. Configure STRIPE_PILOT_CREDIT_COUPON only after testing a one-time USD 500 discount on the membership product. The credit applies when checkout is opened during the next 14 days. Confirm USD 1,000 initially and USD 1,500 on renewal in Stripe. No coupon means no advertised credit in the review.
 - Confirm approval, lead collection, file delivery, cancellation and full refund in test mode. Verify persistent storage survives restart. Repeat-member work still requires manual account checks.
+
+## Pay from a Campaign Preview
+
+Verify the recipient, source, commercial brief and rights before attaching a real production. In Prospects, use **Attach real sample** for the same episode. When the live project is ready for client review or approved, has a recording or transcript, and Stripe pilot checkout is configured, all four buttons POST directly to the preview checkout. No intake is created. Concepts without a linked sample keep the application form. Confirm the price is USD 500 once in Stripe test mode before sending a link.
+
+The return page waits for a signed payment event. Confirm **Paid** in the project, check the campaign, send the private review link to the confirmed client and mark it sent. Verify that links to the old checkout cannot trigger a new session after payment. Review delivery is still manual.

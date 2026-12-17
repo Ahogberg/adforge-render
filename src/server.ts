@@ -16,7 +16,7 @@ import { notifyOperator, sendApplicationEmails } from './notifications.js';
 import { firstContact, assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
 import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
-import { previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
+import { type PreviewAction, previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
 import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
 import { ProjectStore } from './store.js';
@@ -215,12 +215,47 @@ export async function createApp() {
     return response.send(successPage('Revision received', 'The requested changes have entered the production queue. We will email you when the revised campaign is ready.'));
   }));
 
+  async function previewOrder(token: string) {
+    const prospect = await prospectStore.findByToken(token);
+    if (!prospect?.preview || !prospect.qualification) return;
+    const project = prospect.sampleProjectId ? await store.get(prospect.sampleProjectId) : undefined;
+    let state: PreviewAction = 'apply';
+    if (prospect.sampleProjectId) {
+      state = 'unavailable';
+      if (project && project.prospectId === prospect.id && !project.refundedAt) {
+        if (project.paidAt) state = 'paid';
+        else if (project.mode === 'live' && prospect.mode === 'live' && hasSource(project) &&
+          reviewAvailable(project) && ['client-review', 'approved'].includes(project.status) &&
+          (!prospect.appliedProjectId || prospect.appliedProjectId === project.id) &&
+          paymentsEnabled('pilot')) state = 'checkout';
+      }
+    }
+    return { prospect, project, state };
+  }
+
+  // Never start checkout on GET: private links are visited by mail scanners.
+  app.post('/preview/:token/checkout', intakeLimiter, asyncHandler(async (request, response) => {
+    const order = await previewOrder(param(request, 'token'));
+    response.setHeader('Cache-Control', 'private, no-store');
+    if (!order) return response.status(404).send('Campaign Preview is not available.');
+    if (order.state !== 'checkout' || !order.project) {
+      return response.redirect(303, `${config.previewBaseUrl}/${encodeURIComponent(order.prospect.previewToken)}`);
+    }
+    try {
+      response.redirect(303, await createCheckout(order.project, 'pilot', order.prospect.previewToken));
+    } catch {
+      response.status(503).send(successPage('Checkout unavailable', 'Please reply to your preview email for help.'));
+    }
+  }));
+
   app.get('/preview/:token', asyncHandler(async (request, response) => {
-    const prospect = await prospectStore.findByToken(param(request, 'token'));
-    if (!prospect || !prospect.preview || !prospect.qualification) return response.status(404).send('Campaign Preview is not available.');
-    const sample = prospect.sampleProjectId ? previewSample(await store.get(prospect.sampleProjectId)) : undefined;
+    const order = await previewOrder(param(request, 'token'));
+    if (!order) return response.status(404).send('Campaign Preview is not available.');
+    const { prospect, project, state } = order;
+    const sample = project?.prospectId === prospect.id ? previewSample(project) : undefined;
+    response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Robots-Tag', 'noindex');
-    response.type('html').send(renderProspectPreview(prospect, sample));
+    response.type('html').send(renderProspectPreview(prospect, sample, state === 'checkout' && request.query.confirming === '1' ? 'pending' : state));
     void recordPreviewView(prospect.id).catch((error: unknown) => console.error('Preview view tracking failed:', error));
   }));
   app.get('/preview/:token/sample/:name', asyncHandler(async (request, response) => {

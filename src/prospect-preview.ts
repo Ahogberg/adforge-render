@@ -33,7 +33,9 @@ export function previewSampleFiles(sample: PreviewSample | undefined): string[] 
   return [sample.cover, ...sample.pages, sample.clip?.file, sample.clip?.poster, ...sample.posts.map((post) => post.card)].filter((file): file is string => Boolean(file));
 }
 
-export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample): string {
+export type PreviewAction = 'apply' | 'checkout' | 'paid' | 'unavailable' | 'pending';
+
+export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample, state: PreviewAction = 'apply'): string {
   if (!prospect.preview || !prospect.qualification) throw new Error('Campaign Preview is not ready');
   const preview = prospect.preview;
   const { palette, type, cssVariables } = designSystemFor(prospect.brand);
@@ -46,9 +48,18 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   const applyUrl = escapeAttribute(`${config.marketingUrl.replace(/\/$/, '')}/apply?${params}`);
   const sourceTitle = escapeHtml(prospect.input.sourceTitle);
   const asset = (file: string) => `/preview/${encodeURIComponent(prospect.previewToken)}/sample/${encodeURIComponent(path.basename(file))}`;
-  const action = (placement: string) =>
-    `<a class="pilot" data-placement="${placement}" href="${applyUrl}">Apply for the $500 pilot <span aria-hidden="true">→</span></a>`;
-  const nextStep = `<aside class="next"><div><strong>Want the full campaign?</strong>
+  const checkout = `/preview/${encodeURIComponent(prospect.previewToken)}/checkout`;
+  const notice = state === 'paid' ? 'Payment received. We’ll email your private review link.'
+    : state === 'pending' ? 'We’re confirming your payment. Please don’t pay again.'
+    : state === 'unavailable' ? 'Checkout is unavailable. Reply to your preview email for help.' : '';
+  const action = (placement: string) => {
+    if (notice) return '';
+    if (state === 'checkout') return `<form method="post" action="${escapeAttribute(checkout)}">
+      <button class="pilot" type="submit" data-placement="${placement}">Pay $500 via Stripe <span aria-hidden="true">→</span></button>
+    </form>`;
+    return `<a class="pilot" data-placement="${placement}" href="${applyUrl}">Apply for the $500 pilot <span aria-hidden="true">→</span></a>`;
+  };
+  const nextStep = notice ? '' : `<aside class="next"><div><strong>Want the full campaign?</strong>
     <p>One episode, one payment. No subscription required.</p></div>${action('proof')}</aside>`;
   const hasSample = Boolean(sample?.pages.length || sample?.clip || sample?.posts.length);
   return `<!doctype html>
@@ -70,7 +81,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   .bar{padding:12px 0}
   .logo{font:24px Georgia,serif}.logo b{color:var(--accent-text)}
   .logo small{font:13px var(--font-text);border-left:1px solid var(--rule);padding-left:18px;margin-left:18px;color:var(--muted)}
-  .pilot{display:inline-flex;align-items:center;justify-content:center;gap:14px;text-decoration:none;background:var(--accent-text);color:white;padding:15px 23px;font:600 16px/1.3 var(--font-text);border-radius:6px;min-height:44px}
+  .pilot{border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:14px;text-decoration:none;background:var(--accent-text);color:white;padding:15px 23px;font:600 16px/1.3 var(--font-text);border-radius:6px;min-height:44px}
   .pilot:hover{background:var(--dark)}.pilot:focus-visible{outline-color:var(--ink)}
   .bar .pilot{font-size:14px;padding:10px 16px;background:transparent;border:1px solid var(--accent-text);color:var(--accent-text)}
   .bar .pilot:hover{background:var(--accent-text);color:white}
@@ -114,7 +125,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   }
 </style></head>
 <body>
-  <nav class="nav"><div class="bar"><div class="logo">Afterword<b>.</b><small>Private campaign preview</small></div>${action('nav')}</div></nav>
+  <nav class="nav"><div class="bar"><div class="logo">Afterword<b>.</b><small>Private campaign preview</small></div>${state === 'paid' ? '<strong>Paid</strong>' : action('nav')}</div></nav>
   <main>
     <section class="hero">
       <div>
@@ -122,7 +133,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
         <h1>${escapeHtml(preview.campaignAngle)}</h1>
         <p class="why">${escapeHtml(preview.whyNow)}</p>
         ${action('hero')}
-        <p class="fine">Apply now. Pay only after we confirm the fit by email.</p>
+        <p class="fine">${notice || (state === 'checkout' ? 'One payment. No subscription. We already have your episode.' : 'Apply now. Pay only after we confirm the fit by email.')}</p>
       </div>
       ${sample?.cover ? `<aside class="cover-shot"><img src="${escapeAttribute(asset(sample.cover))}" alt="${escapeAttribute(preview.guideTitle)}"></aside>` : `
       <aside class="cover">
@@ -148,10 +159,13 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       <div class="bundle"><div><b>01</b>Branded guide</div><div><b>08</b>LinkedIn posts</div><div><b>03</b>Follow-up emails</div><div><b>01</b>Landing page</div></div>
     </section>
     <section class="cta">
-      <h2>Start with this episode for $500</h2>
-      <p>Apply with your episode details. We’ll reply within 24 hours to confirm the direction and request the recording or transcript. Once we have your payment and complete brief, you’ll get a private review link within 72 hours.</p>
+      ${notice ? `<h2>${notice}</h2>` : `<h2>Start with this episode for $500</h2>
+      <p>${state === 'checkout'
+        ? 'We have your recording or transcript. Pay securely through Stripe and we’ll email your private review link within 72 hours. Nothing goes public without your approval.'
+        : 'Apply with your episode details. We’ll reply within 24 hours to confirm the direction and request the recording or transcript. Once we have your payment and complete brief, you’ll get a private review link within 72 hours.'}</p>
       ${action('end')}
       <p>If you wouldn’t publish the campaign, we’ll refund the $500. The pilot is a one-time purchase. Monthly service is optional at $1,500.</p>
+      <a style="color:inherit" href="${escapeAttribute(config.marketingUrl)}/terms">Pilot terms and refund policy</a>`}
     </section>
   </main>
 </body></html>`;

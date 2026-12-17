@@ -1,3 +1,5 @@
+import { ProspectStore } from '../src/prospect-store.js';
+import { prospectInputSchema } from '../src/types.js';
 import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -51,6 +53,57 @@ describe('Stripe signatures', () => {
 });
 
 describe('payments', () => {
+  it('takes an attached live sample straight to pilot checkout and waits for the signed event', async () => {
+    const prospects = new ProspectStore();
+    const project = await reviewProject();
+    const input = prospectInputSchema.parse({
+      companyName: 'Pay Advisory', website: 'https://example.com', contactEmail: 'sam@example.com',
+      sourceUrl: 'https://example.com/' + project.id, sourceTitle: 'Pricing', sourceSummary: 'Why pricing fails in the handover.',
+    });
+    const lead = await prospects.create(input, 'live');
+    await prospects.update(lead.id, {
+      qualification: { score: 90, tier: 'A', risks: [], fitReasons: ['a','b'], likelyAudience: 'Owners', likelyOffer: 'Advice', sourceSignal: 'Pricing', personalizationAngle: 'Handover' },
+      preview: { campaignAngle: 'Pricing', guideTitle: 'Pricing', guideSubtitle: 'Guide', whyNow: 'Now', sourceMoment: 'Handover',
+        articleAngles: ['a','b','c'], linkedinHooks: ['a','b','c'], outreachSubject: 'Pricing', outreachBody: 'Body' },
+    });
+    const path = '/preview/' + lead.previewToken;
+    const post = () => request(app).post(path + '/checkout');
+    const page = async () => (await request(app).get(path).expect(200)).text;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_demo' })));
+    expect(await page()).toContain('/apply?ref=');
+    await post().expect(303);
+    await projects.update(project.id, { artifacts: { ...project.artifacts!, guidePages: ['/x/cover.png'] } });
+    await request(app).post('/api/prospects/' + lead.id + '/sample').set('x-adforge-key','local-adforge-demo').send({ projectId: project.id }).expect(200);
+    await post().expect(303); // demo
+    await projects.update(project.id, { mode: 'live', transcript: '' });
+    await post().expect(303); // missing source
+    await projects.update(project.id, { transcript: 'Sam: Pricing changes fail in the handover. '.repeat(10) });
+    const html = await page();
+    expect(html.match(/Pay \$500 via Stripe/g)).toHaveLength(4);
+    expect(html).not.toContain('/apply');
+    expect(html).not.toContain(project.reviewToken);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await post().expect(303).expect('location','https://checkout.stripe.com/c/pay/cs_demo');
+    const sent = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(sent.get('mode')).toBe('payment');
+    expect(sent.get('line_items[0][price]')).toBe('price_pilot');
+    expect(sent.get('metadata[projectId]')).toBe(project.id);
+    expect(sent.get('success_url')).toContain(path + '?confirming=1');
+    expect(sent.toString()).not.toContain(project.reviewToken);
+    expect((await request(app).get(path + '?confirming=1')).text).toContain('confirming your payment');
+    expect((await projects.get(project.id))?.paidAt).toBeUndefined();
+    const body = JSON.stringify({ id: 'evt_' + project.id, type: 'checkout.session.completed', data: { object: {
+      payment_status: 'paid', metadata: { projectId: project.id, plan: 'pilot' },
+    } } });
+    await request(app).post('/api/stripe/webhook').set('stripe-signature', sign(body)).set('content-type','application/json').send(body).expect(200);
+    expect(await page()).toContain('Payment received');
+    await post().expect(303);
+    await projects.update(project.id, { refundedAt: new Date().toISOString() });
+    expect(await page()).not.toContain('Pay $500');
+    await post().expect(303);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('credits only the first 14 days from handoff, never a refund or renewal', async () => {
     const project = await reviewProject();
     const now = Date.now();
