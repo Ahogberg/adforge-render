@@ -451,3 +451,22 @@ describe('credit activation', () => {
     expect(config.stripePilotCreditCoupon).toBe('');
   });
 });
+
+it('verifies monthly pricing and closes the unshared sessions even on interval mismatch', async () => {
+  config.stripePilotCreditCoupon = 'test_credit';
+  const verify = () => request(app).post('/api/projects/verify-membership')
+    .set('x-adforge-key','local-adforge-demo').send({confirm:'verify-monthly'});
+  let interval = 'month';
+  const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/expire')) return Response.json({status:'expired'});
+    const discount = new URLSearchParams(String(init?.body)).has('discounts[0][coupon]');
+    return Response.json({id:'cs_demo',livemode:true,currency:'usd',amount_total:discount ? 100100 : 150000,
+      line_items:{data:[{price:{id:config.stripeMembershipPrice,currency:'usd',unit_amount:150000,
+        recurring:{interval,interval_count:1,usage_type:'licensed'}}}]}});
+  });
+  const result = await verify().expect(200);
+  expect(result.body).toMatchObject({firstInvoice:100100,monthly:150000,expiredSessions:2});
+  interval = 'year';
+  await verify().expect(502);
+  expect(calls.mock.calls.filter(([url]) => String(url).endsWith('/expire'))).toHaveLength(3);
+});

@@ -1,4 +1,4 @@
-import { activateCredit, restoreCredit } from './credit-setup.js';
+import { activateCredit, restoreCredit, verifyMembershipPricing } from './credit-setup.js';
 import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -514,6 +514,11 @@ export async function createApp() {
   }));
 
   app.use('/api/projects', operatorOnly);
+  app.post('/api/projects/verify-membership', asyncHandler(async (request, response) => {
+    if (request.body?.confirm !== 'verify-monthly') return response.sendStatus(400);
+    try { response.json(await verifyMembershipPricing()); }
+    catch (error) { response.status(502).json({ error: error instanceof Error ? error.message : 'Verification failed' }); }
+  }));
   app.post('/api/projects/activate-credit', asyncHandler(async (request, response) => {
     if (request.body?.confirm !== 'USD499-once') return response.sendStatus(400);
     try { response.json(await activateCredit()); }
