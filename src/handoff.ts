@@ -10,7 +10,8 @@ export function pilotHandoffPending(project: Project): boolean {
     project.paidAt &&
     project.paidPlan !== 'membership' &&
     !project.refundedAt &&
-    !project.pilotHandoffEmail &&
+    !project.reviewSentAt &&
+    (!project.pilotHandoffEmail || (project.pilotHandoffEmail === 'receipt' && readyForClientReview(project))) &&
     project.intake.contactEmail,
   );
 }

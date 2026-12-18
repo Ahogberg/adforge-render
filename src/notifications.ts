@@ -3,7 +3,7 @@ import path from 'node:path';
 import Handlebars from 'handlebars';
 import { config } from './config.js';
 import { readyForClientReview } from './review.js';
-import { customerMembershipUrl, customerReviewUrl, paymentsEnabled, pilotCredit } from './stripe.js';
+import { membershipTerms, customerMembershipUrl, customerReviewUrl, paymentsEnabled, pilotCredit } from './stripe.js';
 import type { EmailDelivery, Project } from './types.js';
 
 /**
@@ -84,8 +84,8 @@ export async function sendPilotHandoff(project: Project): Promise<PilotHandoffKi
   const name = firstName(project);
   const company = project.intake.companyName;
   const reviewUrl = customerReviewUrl(project.reviewToken);
-  const membershipUrl = customerMembershipUrl(project.reviewToken);
-  const credit = kind === 'review' ? membershipCreditLine(project) : undefined;
+  const credit = kind === 'review' && Boolean(membershipCreditLine(project));
+  const membershipUrl = customerMembershipUrl(project.reviewToken) + (credit ? '&credit=499' : '');
   const message = kind === 'review'
     ? customerMessage({
       preview: `${company}'s campaign is ready to review.`,
@@ -93,12 +93,11 @@ export async function sendPilotHandoff(project: Project): Promise<PilotHandoffKi
       paragraphs: [
         `We've received your $499 for ${company}'s first campaign, and it's ready to review.`,
         'You decide what goes live. Revisions are included.',
-        'The optional membership is $1,500/month for two recordings a month. Cancel anytime.',
-        ...(credit ? [credit] : []),
+        ...(paymentsEnabled('membership') ? [...episodeIdeas(project), membershipTerms(credit)] : []),
       ],
       actions: [
         { href: reviewUrl, label: 'Open your private review' },
-        ...(paymentsEnabled('membership') ? [{ href: membershipUrl, label: 'Start membership · $1,500/month' }] : []),
+        ...(paymentsEnabled('membership') ? [{ href: membershipUrl, label: credit ? 'Continue for $1,001' : 'Start membership · $1,500/month' }] : []),
       ],
     })
     : customerMessage({
@@ -106,7 +105,7 @@ export async function sendPilotHandoff(project: Project): Promise<PilotHandoffKi
       heading: `${name}, we've received your payment.`,
       paragraphs: [
         `We've received your $499 for ${company}'s first campaign.`,
-        "We're producing it now. Your campaign is delivered within 72 hours, and we'll email your private review link when it's ready.",
+        "We're producing it now. We’ll email your private review link within 72 hours.",
       ],
       actions: [],
     });
@@ -114,7 +113,7 @@ export async function sendPilotHandoff(project: Project): Promise<PilotHandoffKi
     to: project.intake.contactEmail,
     subject: kind === 'review' ? 'Your Afterword campaign is ready to review' : 'Payment received — your Afterword campaign is in production',
     ...message,
-    idempotencyKey: `afterword-pilot-handoff-${project.id}`,
+    idempotencyKey: `afterword-pilot-${kind === 'review' ? 'handoff' : 'receipt'}-${project.id}`,
   });
   return kind;
 }
@@ -123,28 +122,26 @@ export async function sendMembershipFollowUp(project: Project, touch: 'day3' | '
   if (!customerEmailEnabled()) return false;
   const name = firstName(project);
   const company = project.intake.companyName;
-  const credit = pilotCredit(project, now)
-    ? 'Your $499 is credited toward month 1 if you start within 14 days of your review link.'
-    : undefined;
+  const credit = Boolean(pilotCredit(project, now));
   const intro = touch === 'day3'
-    ? `It's been a few days since we sent the private review for ${company}'s campaign. It's there whenever you want to publish it.`
-    : `It's been a week since we sent the private review for ${company}'s campaign. The link still works.`;
+    ? 'Which idea would you like your audience to act on next? We can turn two more recordings into guides, landing pages, posts and emails for ' + company + '.'
+    : 'If you want to keep publishing, reply with the episodes you’d like us to cover. We’ll take care of the writing and design.';
   const message = customerMessage({
-    preview: touch === 'day3' ? 'Your campaign review is still open.' : 'A week on from your Afterword campaign.',
-    heading: `${name}, your review link is still here.`,
+    preview: credit ? 'Your first campaign counts toward membership.' : 'Two more campaigns from your recordings.',
+    heading: touch === 'day3' ? name + ', what should we publish next?' : 'Keep your next two campaigns moving',
     paragraphs: [
-      intro,
-      'The optional membership is $1,500/month for two recordings a month. Cancel anytime.',
-      ...(credit ? [credit] : []),
+      intro, ...episodeIdeas(project), membershipTerms(credit),
+      ...(credit ? ['Your credit expires on ' + new Date(pilotCredit(project, now)!).toUTCString() + '.'] : []),
+      'You can stop membership reminders on your private review page.',
     ],
     actions: [
       { href: customerReviewUrl(project.reviewToken), label: 'Open your private review' },
-      { href: customerMembershipUrl(project.reviewToken), label: 'Start membership · $1,500/month' },
+      { href: customerMembershipUrl(project.reviewToken) + (credit ? '&credit=499' : ''), label: credit ? 'Continue for $1,001' : 'Start membership · $1,500/month' },
     ],
   });
   await send({
     to: project.intake.contactEmail,
-    subject: touch === 'day3' ? 'Your Afterword campaign is ready when you are' : 'A week on from your Afterword campaign',
+    subject: touch === 'day3' ? 'What should we publish next for ' + company + '?' : credit ? 'Your $499 campaign credit is still available' : 'Two more campaigns from your archive',
     ...message,
     idempotencyKey: `afterword-membership-followup-${touch}-${project.id}`,
   });
@@ -159,6 +156,10 @@ export function membershipCreditLine(project: Project, now = Date.now()): string
   if (!config.stripePilotCreditCoupon || project.refundedAt || project.membershipStartedAt) return;
   if (project.reviewSentAt && !pilotCredit(project, now)) return;
   return 'Your $499 is credited toward month 1 if you start within 14 days of your review link.';
+}
+
+function episodeIdeas(project: Project): string[] {
+  return project.nextEpisodes?.length === 2 ? ['Our picks for your next two campaigns', ...project.nextEpisodes] : [];
 }
 
 function firstName(project: Project): string {

@@ -1,3 +1,4 @@
+import { deliverPilotHandoff } from '../src/handoff.js';
 import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -157,7 +158,7 @@ describe('pilot handoff email', () => {
     expect(mail(sent[0]).text).toContain('plan=membership');
     expect(mail(sent[0]).text).toContain('two recordings a month');
     expect(mail(sent[0]).text).toContain('Cancel anytime');
-    expect(mail(sent[0]).text).toContain('Your $499 is credited toward month 1');
+    expect(mail(sent[0]).text).toContain('$1,001');
     const saved = await projects.get(project.id);
     expect(saved?.paidPlan).toBe('pilot');
     expect(saved?.pilotHandoffEmail).toBe('review');
@@ -188,6 +189,23 @@ describe('pilot handoff email', () => {
     const saved = await projects.get(project.id);
     expect(saved?.pilotHandoffEmail).toBe('receipt');
     expect(saved?.reviewSentAt).toBeUndefined();
+    const sample = await readyProject();
+    const ready = await projects.update(project.id, {
+      status: 'client-review', quality: sample.quality, bundle: sample.bundle, artifacts: sample.artifacts,
+      nextEpisodes: ['Episode one', 'Episode two'],
+    });
+    await deliverPilotHandoff(projects, ready);
+    const delivered = (await projects.get(project.id))!;
+    await deliverPilotHandoff(projects, delivered);
+    expect(sent).toHaveLength(2);
+    expect(mail(sent[1]).key).not.toBe(mail(sent[0]).key);
+    expect(mail(sent[1]).text).toContain('Episode two');
+    expect(mail(sent[1]).text).toContain('credit=499');
+    expect(delivered.reviewSentAt).toBeTruthy();
+    expect(delivered.pilotHandoffEmail).toBe('review');
+    await projects.update(project.id, { reviewSentAt: '2020-01-01T00:00:00Z' });
+    await request(app).get('/pay/' + project.reviewToken + '?plan=membership&credit=499')
+      .expect(303).expect('location', '/review/' + project.reviewToken + '?price=changed');
   });
 
   it('does nothing when email is not configured', async () => {
@@ -255,7 +273,7 @@ describe('preview and review membership', () => {
     expect(unpaid).toContain('$1,500/month');
     expect(unpaid).toContain('two recordings a month');
     expect(unpaid).toContain('Cancel anytime');
-    expect(unpaid).toContain('Your $499 is credited toward month 1');
+    expect(unpaid).toContain('$1,001');
     expect(unpaid).not.toContain(project.reviewToken);
     expect(unpaid).not.toContain('What happens next');
 
@@ -263,15 +281,13 @@ describe('preview and review membership', () => {
     const paid = (await request(app).get(`/preview/${lead.previewToken}`).expect(200)).text;
     expect(paid).toContain('Payment received');
     expect(paid).toContain('What happens next');
-    expect(paid).toContain(`/review/${project.reviewToken}`);
-    expect(paid).toContain('Open your review');
-    expect(paid).toContain('Start membership · $1,500/month');
-    expect(paid).toContain('plan=membership');
-    expect(paid).toContain('Your $499 is credited toward month 1');
-
+    expect(paid).not.toContain(project.reviewToken);
+    expect(paid).not.toContain('plan=membership');
+    expect(paid).not.toContain('/review/');
+    expect(paid).not.toContain('/pay/');
     config.stripeMembershipPrice = '';
     const withoutMembership = (await request(app).get(`/preview/${lead.previewToken}`).expect(200)).text;
-    expect(withoutMembership).toContain('Open your review');
+    expect(withoutMembership).not.toContain(project.reviewToken);
     expect(withoutMembership).not.toContain('Start membership');
   });
 
@@ -283,15 +299,6 @@ describe('preview and review membership', () => {
       }),
       ...previewFields,
     } as Prospect;
-    const paid = renderProspectPreview(prospect, undefined, 'paid', {
-      reviewUrl: 'https://engine.test/review/abc',
-      membershipUrl: 'https://engine.test/pay/abc?plan=membership',
-      credit: true,
-    });
-    expect(paid).toContain('What happens next');
-    expect(paid).toContain('https://engine.test/review/abc');
-    expect(paid).toContain('https://engine.test/pay/abc?plan=membership');
-    expect(paid).toContain('Start membership · $1,500/month');
     const waiting = renderProspectPreview(prospect, undefined, 'paid');
     expect(waiting).toContain('within 72 hours');
     expect(waiting).not.toContain('Open your review');
@@ -314,8 +321,13 @@ describe('preview and review membership', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     config.stripePilotCreditCoupon = 'test_credit';
-    await projects.update(project.id, { reviewSentAt: new Date().toISOString() });
-    expect((await request(app).get(`/review/${project.reviewToken}`).expect(200)).text).toContain('Your $499 is credited toward month 1');
+    await request(app).get(`/pay/${project.reviewToken}?plan=membership`).expect(409);
+    await projects.update(project.id, { reviewSentAt: new Date().toISOString(), nextEpisodes: ['Episode Alpha', 'Episode Beta'] });
+    const offer = (await request(app).get(`/review/${project.reviewToken}`)).text;
+    expect(offer).toContain('Episode Alpha');
+    expect(offer).toContain('Episode Beta');
+    expect(offer).toContain('Continue for $1,001');
+    expect((await request(app).get(`/review/${project.reviewToken}`).expect(200)).text).toContain('$1,001');
 
     await projects.update(project.id, { status: 'revision' });
     await request(app).get(`/pay/${project.reviewToken}?plan=membership`).expect(409);
@@ -346,7 +358,10 @@ describe('day 3 and day 7 follow-ups', () => {
     const project = owed();
     expect(followUpTouches(project, at(3) - 1)).toEqual([]);
     expect(followUpTouches(project, at(3))).toEqual(['day3']);
-    expect(followUpTouches(project, at(7))).toEqual(['day3', 'day7']);
+    expect(followUpTouches(project, at(7))).toEqual(['day7']);
+    expect(followUpTouches(project, at(14))).toEqual([]);
+    expect(followUpTouches(owed({ membershipOptOut: true }), at(3))).toEqual([]);
+    expect(followUpTouches(owed({ membershipFollowUps: { day3: new Date(at(6)).toISOString() } }), at(7))).toEqual([]);
     expect(followUpTouches(owed({ membershipFollowUps: { day3: start } }), at(7))).toEqual(['day7']);
     expect(followUpTouches(owed({ membershipFollowUps: { day3: start, day7: start } }), at(20))).toEqual([]);
     expect(followUpTouches(owed({ refundedAt: start }), at(7))).toEqual([]);
@@ -369,7 +384,7 @@ describe('day 3 and day 7 follow-ups', () => {
     expect(mail(forProject(project.id)[0]).text).toContain('plan=membership');
     expect(mail(forProject(project.id)[0]).text).toContain('two recordings a month');
     expect(mail(forProject(project.id)[0]).text).toContain('Cancel anytime');
-    expect(mail(forProject(project.id)[0]).text).toContain('Your $499 is credited toward month 1');
+    expect(mail(forProject(project.id)[0]).text).toContain('$1,001');
     await runMembershipFollowUps(projects, at(7));
     await runMembershipFollowUps(projects, at(8));
     expect(forProject(project.id).map((mail) => mail.key)).toEqual([
@@ -384,7 +399,7 @@ describe('day 3 and day 7 follow-ups', () => {
     await runMembershipFollowUps(projects, at(14));
     await runMembershipFollowUps(projects, at(14));
     const lateMails = forProject(late.id);
-    expect(lateMails).toHaveLength(2);
+    expect(lateMails).toHaveLength(0);
     expect(lateMails.every((mail) => !mail.text.includes('credited toward month 1'))).toBe(true);
 
     config.resendKey = '';
@@ -396,7 +411,7 @@ describe('day 3 and day 7 follow-ups', () => {
     enableEmail();
     config.stripeMembershipPrice = '';
     const unpriced = await persisted();
-    expect(followUpTouches(unpriced, at(7))).toEqual(['day3', 'day7']);
+    expect(followUpTouches(unpriced, at(7))).toEqual(['day7']);
     expect(await runMembershipFollowUps(projects, at(7))).toBe(0);
     expect((await projects.get(unpriced.id))?.membershipFollowUps).toBeUndefined();
     await projects.update(unpriced.id, { refundedAt: start });
@@ -421,5 +436,18 @@ describe('day 3 and day 7 follow-ups', () => {
     expect((await projects.get(project.id))?.membershipFollowUps?.day3).toBeUndefined();
     await runMembershipFollowUps(projects, at(3));
     expect(sent.map((mail) => mail.key).filter((key) => key.includes(project.id))).toEqual([`afterword-membership-followup-day3-${project.id}`]);
+  });
+});
+
+describe('credit activation', () => {
+  it('requires operator access and rejects a recurring discount', async () => {
+    const activate = () => request(app).post('/api/projects/activate-credit');
+    await activate().send({confirm:'USD499-once'}).expect(401);
+    const mock = vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({
+      id: 'afterword_pilot_usd499_once_v1', amount_off: 49900, currency: 'usd', valid: true, duration: 'forever',
+    }));
+    await activate().set('x-adforge-key','local-adforge-demo').send({confirm:'USD499-once'}).expect(502);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(config.stripePilotCreditCoupon).toBe('');
   });
 });

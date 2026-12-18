@@ -37,6 +37,12 @@ export const membershipCents = 150_000;
 /** First membership invoice when the $499 credit coupon is applied: $1,001. */
 export const membershipWithCreditCents = membershipCents - firstCampaignCents;
 
+export function membershipTerms(credit: boolean): string {
+  return (credit
+    ? 'Your $499 counts toward your first month. Start within 14 days of your review email for $1,001, then $1,500/month.'
+    : 'Membership is $1,500/month.') + ' We turn two recordings a month into two complete campaigns. Cancel anytime.';
+}
+
 export function customerReviewUrl(reviewToken: string): string {
   return `${config.publicUrl.replace(/\/$/, '')}/review/${encodeURIComponent(reviewToken)}`;
 }
@@ -78,7 +84,7 @@ export function checkoutItem(plan: Plan): Record<string, string> {
 }
 
 /** Creates a Stripe Checkout Session and returns its hosted URL. */
-export async function createCheckout(project: Project, plan: Plan, previewToken?: string): Promise<string> {
+export async function createCheckout(project: Project, plan: Plan, previewToken?: string, requireCredit = false): Promise<string> {
   if (!paymentsEnabled(plan)) throw new Error(`Payments for the ${plan} are not configured`);
   const reviewUrl = `${config.publicUrl}/review/${encodeURIComponent(project.reviewToken)}`;
   // The preview is shareable. Keep private review credentials out of its checkout.
@@ -98,22 +104,24 @@ export async function createCheckout(project: Project, plan: Plan, previewToken?
     if (project.stripeCustomerId) form.set('customer', project.stripeCustomerId);
     else if (project.intake.contactEmail) form.set('customer_email', project.intake.contactEmail);
   }
+  const creditApplied = plan === 'membership' && Boolean(pilotCredit(project));
+  if (requireCredit && !creditApplied) throw new Error('Membership credit expired');
   if (plan === 'pilot') {
     form.set('customer_creation', 'always');
     form.set('payment_intent_data[metadata][projectId]', project.id);
     form.set('invoice_creation[enabled]', 'true');
   } else {
     form.set('subscription_data[metadata][projectId]', project.id);
-    if (pilotCredit(project)) form.set('discounts[0][coupon]', config.stripePilotCreditCoupon);
+    if (creditApplied) form.set('discounts[0][coupon]', config.stripePilotCreditCoupon);
     else form.set('allow_promotion_codes', 'true');
   }
-  const creditApplied = plan === 'membership' && Boolean(pilotCredit(project));
   const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.stripeSecretKey}`, 'Content-Type': 'application/x-www-form-urlencoded',
       // Repeated clicks during the same ten-minute interval share a Stripe session.
-      ...(previewToken ? { 'Idempotency-Key': `preview-499-${project.id}-${Math.floor(Date.now() / 600000)}` } : {}),
+      ...(previewToken || plan === 'membership' ? { 'Idempotency-Key':
+        `${previewToken ? 'preview-499' : creditApplied ? 'member-credit' : 'member-full'}-${project.id}-${Math.floor(Date.now() / 600000)}` } : {}),
     },
     body: form,
   });

@@ -1,3 +1,4 @@
+import { deliverPilotHandoff } from './handoff.js';
 import { scrapeBrand } from './brand.js';
 import { config } from './config.js';
 import { demoSourceTranscript, generateCampaign, isLiveAi, repairCampaign, transcribeFile, type CampaignContext } from './ai.js';
@@ -107,7 +108,10 @@ export class ProductionPipeline {
       if (!project.guideSlug) project = await this.store.update(projectId, { guideSlug: uniqueGuideSlug(project, await this.store.list()) });
       const artifacts = await renderArtifacts({ ...project, bundle, quality }, { onStage: (message) => this.store.update(projectId, {}, { type: 'status', message }) });
       if (artifacts.notes?.length) await this.store.update(projectId, {}, { type: 'note', message: `Rendering notes: ${artifacts.notes.join(' ')}` });
-      await this.store.update(projectId, { bundle, quality, artifacts, status: 'client-review', progress: 100, error: undefined }, { type: 'status', message: `Campaign ready for one consolidated review (${describeArtifacts(artifacts)})` });
+      const ready = await this.store.update(projectId, { bundle, quality, artifacts, status: 'client-review', progress: 100, error: undefined }, { type: 'status', message: `Campaign ready for one consolidated review (${describeArtifacts(artifacts)})` });
+      if (ready.pilotHandoffEmail === 'receipt') {
+        await deliverPilotHandoff(this.store, ready).catch(error => console.error('Review delivery pending retry', error));
+      }
     } catch (error) {
       await this.store.update(projectId, { status: 'failed', error: messageOf(error) }, { type: 'error', message: messageOf(error) });
     }

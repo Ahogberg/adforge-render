@@ -1,3 +1,5 @@
+import { deliverPilotHandoff } from './handoff.js';
+import { readyForClientReview } from './review.js';
 import { randomUUID } from 'node:crypto';
 import { customerEmailEnabled, sendMembershipFollowUp } from './notifications.js';
 import type { ProjectStore } from './store.js';
@@ -24,7 +26,11 @@ export function followUpTouches(project: Project, now = Date.now()): FollowUpId[
   const start = Date.parse(project.reviewSentAt);
   if (!Number.isFinite(start)) return [];
   const sent = project.membershipFollowUps ?? {};
-  return (Object.keys(FOLLOW_UP_DAYS) as FollowUpId[]).filter((id) => !sent[id] && now >= start + FOLLOW_UP_DAYS[id] * DAY_MS);
+  const age = now - start;
+  if (project.membershipOptOut || age < 3 * DAY_MS || age >= 14 * DAY_MS || sent.day7) return [];
+  if (age < 7 * DAY_MS) return sent.day3 ? [] : ['day3'];
+  if (sent.day3 && now - Date.parse(sent.day3) < 2 * DAY_MS) return [];
+  return ['day7'];
 }
 
 /** Sends every due follow-up once. Safe to run again after a restart: sent touches live on the project. */
@@ -70,7 +76,19 @@ let scheduled = false;
 export function startMembershipFollowUps(store: ProjectStore): void {
   if (scheduled || process.env.NODE_ENV === 'test') return;
   scheduled = true;
-  const tick = () => { void runMembershipFollowUps(store).catch((error: unknown) => console.error('Membership follow-ups failed:', error)); };
+  const tick = async () => {
+    try {
+      if (customerEmailEnabled()) {
+        for (const project of await store.list()) {
+          if (project.pilotHandoffEmail === 'receipt' && readyForClientReview(project)) {
+            try { await deliverPilotHandoff(store, project); }
+            catch (error) { console.error('Review delivery failed', project.id, error); }
+          }
+        }
+      }
+      await runMembershipFollowUps(store);
+    } catch (error) { console.error('Delivery scheduler failed', error); }
+  };
   setTimeout(tick, 30_000).unref();
   setInterval(tick, 15 * 60_000).unref();
 }

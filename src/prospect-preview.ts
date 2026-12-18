@@ -36,15 +36,7 @@ export function previewSampleFiles(sample: PreviewSample | undefined): string[] 
 
 export type PreviewAction = 'apply' | 'checkout' | 'paid' | 'unavailable' | 'pending';
 
-/** Links and credit copy for the paid preview. Absent before payment. */
-export interface PreviewHandoff {
-  reviewUrl?: string;
-  membershipUrl?: string;
-  /** Mention the 14-day $499 credit. The window has not closed. */
-  credit?: boolean;
-}
-
-export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample, state: PreviewAction = 'apply', handoff?: PreviewHandoff): string {
+export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample, state: PreviewAction = 'apply'): string {
   if (!prospect.preview || !prospect.qualification) throw new Error('Campaign Preview is not ready');
   const preview = prospect.preview;
   const { palette, type, cssVariables } = designSystemFor(prospect.brand);
@@ -183,7 +175,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       <div class="bundle"><div><b>01</b>Branded guide</div><div><b>08</b>LinkedIn posts</div><div><b>03</b>Follow-up emails</div><div><b>01</b>Landing page</div></div>
     </section>
     ${state === 'apply' || state === 'checkout' ? plansSection() : ''}
-    ${state === 'paid' ? paidNext(handoff) : `<section class="cta">
+    ${state === 'paid' ? paidNext() : `<section class="cta">
       ${notice ? `<h2>${notice}</h2>` : `<h2>Your full campaign for $499</h2>
       <p>${state === 'checkout'
         ? sample?.sections ? 'We’ll use the published episode notes and the worksheet above to build your campaign. After checkout, we’ll email a private review link within 72 hours. You decide what goes live.' : 'We already have your episode. After checkout, we’ll finish your campaign and email you a private review link within 72 hours. You decide what goes live.'
@@ -214,7 +206,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
 
 function plansSection(): string {
   const credit = config.stripePilotCreditCoupon
-    ? '<p>Your $499 is credited toward month 1 if you upgrade within 14 days of delivery.</p>'
+    ? '<p>Upgrade within 14 days of your review email and we’ll apply your $499 to the first month. Pay $1,001 that month, then $1,500/month.</p>'
     : '';
   return `<section class="section"><div class="section-head"><h2>What you pay</h2><p>$499 once, no subscription required. The membership is optional.</p></div>
     <div class="plan-grid">
@@ -223,17 +215,11 @@ function plansSection(): string {
     </div></section>`;
 }
 
-function paidNext(handoff?: PreviewHandoff): string {
-  const review = handoff?.reviewUrl
-    ? `<p>Your campaign is ready. This private link is the same one in your email.</p><a class="pilot" href="${escapeAttribute(handoff.reviewUrl)}">Open your review</a>`
-    : '<p>Payment received. We’re producing your campaign now and will email your private review link within 72 hours.</p>';
-  const credit = handoff?.credit ? '<p>Your $499 is credited toward month 1 if you start within 14 days of your review link.</p>' : '';
-  const membership = handoff?.membershipUrl
-    ? `<div class="plan-grid"><article class="card"><span>Optional membership</span><p><b>$1,500/month</b> for two recordings a month. Cancel anytime.</p>${credit}<a class="pilot" href="${escapeAttribute(handoff.membershipUrl)}">Start membership · $1,500/month</a></article></div>`
-    : '';
-  return `<section class="section handoff"><div class="section-head"><h2>What happens next</h2>${review}</div>${membership}</section>`;
+function paidNext(): string {
+  return `<section class="section handoff"><div class="section-head"><h2>What happens next</h2>
+    <p>We’ll email your private review link to the address used at checkout within 72 hours. You can review your campaign, request changes and explore membership there.</p>
+  </div></section>`;
 }
-
 
 function sampleSection(sample: PreviewSample, asset: (file: string) => string, sourceTitle: string): string {
   const pages = sample.pages.map((page, index) => `<figure><img src="${escapeAttribute(asset(page))}" alt="Guide page ${index + 2}" loading="lazy"><figcaption>Guide · page ${index + 2}</figcaption></figure>`).join('');

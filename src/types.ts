@@ -296,6 +296,8 @@ export interface Project {
    * The one customer email sent when the $499 payment is confirmed.
    * A retried webhook sees this and does not send again.
    */
+  nextEpisodes?: string[];
+  membershipOptOut?: boolean;
   pilotHandoffEmail?: 'receipt' | 'review';
   /** Day-3 and day-7 membership follow-ups already emailed. A restart cannot send the same one twice. */
   membershipFollowUps?: { day3?: string; day7?: string };
