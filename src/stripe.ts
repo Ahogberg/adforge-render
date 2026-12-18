@@ -32,6 +32,42 @@ export function pilotCredit(project: Project, now = Date.now()): string | undefi
 // Stripe catalog amounts are immutable. Never use the legacy $500 Price ID
 // for the advertised $499 campaign. The browser cannot supply the amount.
 export const firstCampaignCents = 49900;
+/** $1,500/month membership, before the optional $499 pilot credit. */
+export const membershipCents = 150_000;
+/** First membership invoice when the $499 credit coupon is applied: $1,001. */
+export const membershipWithCreditCents = membershipCents - firstCampaignCents;
+
+export function customerReviewUrl(reviewToken: string): string {
+  return `${config.publicUrl.replace(/\/$/, '')}/review/${encodeURIComponent(reviewToken)}`;
+}
+
+export function customerMembershipUrl(reviewToken: string): string {
+  return `${config.publicUrl.replace(/\/$/, '')}/pay/${encodeURIComponent(reviewToken)}?plan=membership`;
+}
+
+export interface CheckoutCharge {
+  currency?: string;
+  amount_total?: number | null;
+  amount_subtotal?: number | null;
+  total_details?: { amount_discount?: number | null };
+}
+
+/** USD $1,500 a month, or USD $1,001 on the first invoice when the $499 credit is applied. */
+export function membershipChargeOk(session: CheckoutCharge, creditApplied: boolean): boolean {
+  if (session.currency !== 'usd' || typeof session.amount_total !== 'number') return false;
+  const due = creditApplied ? membershipWithCreditCents : membershipCents;
+  if (session.amount_total !== due) return false;
+  if (typeof session.amount_subtotal === 'number' && session.amount_subtotal !== membershipCents) return false;
+  const discount = session.total_details?.amount_discount;
+  if (typeof discount === 'number' && discount !== (creditApplied ? firstCampaignCents : 0)) return false;
+  return true;
+}
+
+export function checkoutChargeOk(plan: Plan, session: CheckoutCharge, creditApplied: boolean): boolean {
+  if (plan === 'pilot') return session.currency === 'usd' && session.amount_total === firstCampaignCents;
+  return membershipChargeOk(session, creditApplied);
+}
+
 export function checkoutItem(plan: Plan): Record<string, string> {
   if (plan === 'membership') return { 'line_items[0][price]': config.stripeMembershipPrice };
   return {
@@ -71,6 +107,7 @@ export async function createCheckout(project: Project, plan: Plan, previewToken?
     if (pilotCredit(project)) form.set('discounts[0][coupon]', config.stripePilotCreditCoupon);
     else form.set('allow_promotion_codes', 'true');
   }
+  const creditApplied = plan === 'membership' && Boolean(pilotCredit(project));
   const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
     method: 'POST',
     headers: {
@@ -80,10 +117,14 @@ export async function createCheckout(project: Project, plan: Plan, previewToken?
     },
     body: form,
   });
-  const body = await response.json() as { currency?: string; amount_total?: number; url?: string; error?: { message?: string } };
+  const body = await response.json() as CheckoutCharge & { url?: string; error?: { message?: string } };
   if (!response.ok || !body.url) throw new Error(`Stripe checkout failed: ${body.error?.message ?? response.status}`);
-  if (plan === 'pilot' && (body.currency !== 'usd' || body.amount_total !== firstCampaignCents)) {
-    throw new Error('Stripe Checkout must charge USD 499 for the first campaign');
+  if (!checkoutChargeOk(plan, body, creditApplied)) {
+    throw new Error(plan === 'pilot'
+      ? 'Stripe Checkout must charge USD 499 for the first campaign'
+      : creditApplied
+        ? 'Stripe Checkout must charge USD 1,001 on the first membership invoice after the $499 credit'
+        : 'Stripe Checkout must charge USD 1,500 a month for the membership');
   }
   return body.url;
 }
@@ -171,6 +212,14 @@ function chargeBelongsTo(charge: Record<string, unknown> & { metadata?: Record<s
 export function paymentIntentOf(event: StripeEvent): string | undefined {
   const value = event.data.object.payment_intent;
   return event.type === 'charge.refunded' && typeof value === 'string' ? value : undefined;
+}
+
+/** A $499 pilot checkout that Stripe has marked paid. Membership checkouts are not included. */
+export function pilotCheckoutPaid(event: StripeEvent): boolean {
+  if (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded') return false;
+  const status = event.data.object.payment_status;
+  if (status !== 'paid' && status !== 'no_payment_required') return false;
+  return event.data.object.metadata?.plan !== 'membership';
 }
 
 /** Finds the project id carried on a Stripe event. */

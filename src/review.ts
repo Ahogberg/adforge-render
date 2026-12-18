@@ -2,7 +2,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import Handlebars from 'handlebars';
 import { guidePageLive } from './guide-page.js';
-import { nextPlan } from './stripe.js';
+import { nextPlan, pilotCredit } from './stripe.js';
 import type { Project, ProjectArtifacts, ProjectStatus, VideoArtifact } from './types.js';
 
 /** Revisions per campaign. Unlimited by default (the membership promises unlimited revisions); set ADFORGE_CLIENT_REVISION_ROUNDS to cap it. */
@@ -39,13 +39,35 @@ export function reviewAssetFiles(artifacts: ProjectArtifacts | undefined, paid =
   ].filter(Boolean);
 }
 
+/** Client review or approved, with a version that passed the quality gate. */
+export function readyForClientReview(project: Project): boolean {
+  return reviewAvailable(project) && (project.status === 'client-review' || project.status === 'approved');
+}
+
+/** Membership checkout stays available through client review and after approval. */
+export function membershipCheckoutAllowed(project: Project): boolean {
+  if (!project.paidAt || project.refundedAt) return false;
+  if (project.status !== 'client-review' && project.status !== 'approved') return false;
+  if (project.membershipStartedAt && !project.membershipEndedAt) return false;
+  return true;
+}
+
 function payOffer(project: Project) {
   const plan = nextPlan(project);
-  if (!plan || (plan === 'membership' && project.status !== 'approved')) return undefined;
+  if (!plan || (plan === 'membership' && !membershipCheckoutAllowed(project))) return undefined;
   const url = `/pay/${encodeURIComponent(project.reviewToken)}?plan=${plan}`;
-  return plan === 'pilot'
-    ? { eyebrow: 'First campaign · $499', text: 'Pay $499 once for this full campaign to unlock the final files: the guide PDF, carousel, clips and calendar. You decide when to publish.', label: 'Pay $499 and unlock the files', url }
-    : { eyebrow: 'Two recordings a month', text: 'Two recordings a month. Each campaign comes back within 72 hours, with unlimited revisions. Cancel anytime.', label: 'Start the membership · $1,500/month', url };
+  if (plan === 'pilot') {
+    return { eyebrow: 'First campaign · $499', text: 'Pay $499 once for this full campaign to unlock the final files: the guide PDF, carousel, clips and calendar. You decide when to publish.', label: 'Pay $499 and unlock the files', url };
+  }
+  const credit = pilotCredit(project)
+    ? ' Your $499 is credited toward month 1 if you start within 14 days of your review link.'
+    : '';
+  return {
+    eyebrow: 'Two recordings a month',
+    text: `Two recordings a month. Each campaign comes back within 72 hours, with unlimited revisions. Cancel anytime.${credit}`,
+    label: 'Start membership · $1,500/month',
+    url,
+  };
 }
 
 /**

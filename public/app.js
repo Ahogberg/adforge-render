@@ -213,7 +213,10 @@ function paymentControls(item, hasSource) {
   if (item.refundedAt || item.mode === 'demo') return '';
   if (item.paidAt) {
     const handoff = item.artifacts && !item.reviewSentAt
-      ? `<button data-handoff="${item.id}">Mark review link sent</button>` : '';
+      ? `<button data-handoff="${item.id}">Mark review link sent</button>${item.pilotHandoffEmail === 'receipt' ? '<span>Receipt emailed</span>' : ''}`
+      : item.reviewSentAt
+        ? `<span>${item.pilotHandoffEmail === 'review' ? 'Review link emailed' : 'Review link sent'}</span>`
+        : '';
     return `<span class="paid-pill">Paid</span>${handoff}`;
   }
   if (!hasSource && !item.artifacts) return '';

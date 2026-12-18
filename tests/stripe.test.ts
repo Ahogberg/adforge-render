@@ -198,7 +198,9 @@ describe('payments', () => {
     const original = config.stripePilotCreditCoupon;
     try {
       config.stripePilotCreditCoupon = 'test_credit';
-      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ currency: 'usd', amount_total: 49900, url: 'https://checkout.stripe.com/c/pay/cs_2' })));
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+        currency: 'usd', amount_subtotal: 150000, amount_total: 100100, total_details: { amount_discount: 49900 }, url: 'https://checkout.stripe.com/c/pay/cs_2',
+      })));
       await request(app).get('/pay/' + project.reviewToken + '?plan=membership').expect(303);
       const checkout = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
       expect(checkout.get('line_items[0][price]')).toBe('price_member');

@@ -89,4 +89,21 @@ export class ProjectStore {
   async setStatus(id: string, status: ProjectStatus, progress: number, message: string): Promise<Project> {
     return this.update(id, { status, progress }, { type: 'status', message });
   }
+
+  /**
+   * Applies a one-time claim inside the write lock. The record is written only when `apply`
+   * returns true, so a lost claim does not touch the file.
+   */
+  async claimOnce(id: string, apply: (project: Project) => boolean): Promise<Project | undefined> {
+    const run = this.writeChain.catch(() => undefined).then(async () => {
+      const data = await this.read();
+      const project = data.projects.find((item) => item.id === id);
+      if (!project || !apply(project)) return undefined;
+      project.updatedAt = new Date().toISOString();
+      await this.write(data);
+      return project;
+    });
+    this.writeChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
 }

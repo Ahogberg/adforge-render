@@ -36,7 +36,15 @@ export function previewSampleFiles(sample: PreviewSample | undefined): string[] 
 
 export type PreviewAction = 'apply' | 'checkout' | 'paid' | 'unavailable' | 'pending';
 
-export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample, state: PreviewAction = 'apply'): string {
+/** Links and credit copy for the paid preview. Absent before payment. */
+export interface PreviewHandoff {
+  reviewUrl?: string;
+  membershipUrl?: string;
+  /** Mention the 14-day $499 credit. The window has not closed. */
+  credit?: boolean;
+}
+
+export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample, state: PreviewAction = 'apply', handoff?: PreviewHandoff): string {
   if (!prospect.preview || !prospect.qualification) throw new Error('Campaign Preview is not ready');
   const preview = prospect.preview;
   const { palette, type, cssVariables } = designSystemFor(prospect.brand);
@@ -50,7 +58,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   const sourceTitle = escapeHtml(prospect.input.sourceTitle);
   const asset = (file: string) => `/preview/${encodeURIComponent(prospect.previewToken)}/sample/${encodeURIComponent(path.basename(file))}`;
   const checkout = `/preview/${encodeURIComponent(prospect.previewToken)}/checkout`;
-  const notice = state === 'paid' ? 'Payment received. We’ll email your private review link.'
+  const notice = state === 'paid' ? 'Payment received.'
     : state === 'pending' ? 'We’re confirming your payment. Please don’t pay again.'
     : state === 'unavailable' ? 'Checkout is unavailable. Reply to your preview email for help.' : '';
   const action = (placement: string) => {
@@ -122,13 +130,17 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
   video.tall{aspect-ratio:9/16;object-fit:cover}figcaption{margin-top:14px}
   .next{background:var(--tint);padding:28px;margin-bottom:48px;border-radius:8px}
   .next strong{font-size:26px}.next p{margin-top:6px}
+  .plan-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .plan-grid .card b{display:block;margin:8px 0 0;color:var(--ink);font:var(--display-weight) 28px/1.15 var(--font-display)}
+  .handoff .pilot{margin-top:18px}
   .cta{text-align:center;background:var(--dark);color:var(--on-dark);padding:75px 5%}
   .cta h2{font-size:clamp(34px,4vw,54px)}.cta p{max-width:620px;margin:18px auto 26px}
   .cta .pilot{background:var(--paper);color:var(--accent-text)}.cta .pilot:hover{background:white}.cta .pilot:focus-visible{outline-color:white}
   @media(max-width:760px){
     .bar form{gap:7px}.nav-price{font-size:12px}
     .logo small{display:none}.bar{gap:6px}.logo{font-size:20px}.bar .pilot{font-size:13px;padding:10px;gap:6px}
-    .hero,.section-head,.grid,.posts,.sample{grid-template-columns:minmax(0,1fr);gap:20px}
+    .hero,.section-head,.grid,.posts,.sample,.plan-grid{grid-template-columns:minmax(0,1fr);gap:20px}
+    .handoff .pilot{width:100%}
     .hero{gap:32px}.hero .pilot,.next .pilot{width:100%}.why{font-size:16px}
     .next{align-items:stretch;flex-direction:column;padding:20px}.bundle{grid-template-columns:repeat(2,1fr);gap:10px}.bundle div{padding:14px}
   }
@@ -143,7 +155,7 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
         <h1>${escapeHtml(preview.campaignAngle)}</h1>
         <p class="why">${escapeHtml(preview.whyNow)}</p>
         ${action('hero')}
-        <p class="fine">${notice || (state === 'checkout' ? '$499 once. Review your campaign within 72 hours. No subscription.' : 'No payment required. Decide after you see the free sample.')}</p>
+        <p class="fine">${notice || (state === 'checkout' ? '$499 once, no subscription required. Review your campaign within 72 hours.' : 'No payment required. Decide after you see the free sample.')}</p>
       </div>
       ${sample?.cover ? `<aside class="cover-shot"><img src="${escapeAttribute(asset(sample.cover))}" alt="${escapeAttribute(preview.guideTitle)}"></aside>` : `
       <aside class="cover">
@@ -170,15 +182,16 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
       <div class="section-head"><h2>One episode. Thirteen finished assets.</h2><p>Afterword checks the sources, edits the copy and designs each piece for ${company}. Unlimited revisions are included.</p></div>
       <div class="bundle"><div><b>01</b>Branded guide</div><div><b>08</b>LinkedIn posts</div><div><b>03</b>Follow-up emails</div><div><b>01</b>Landing page</div></div>
     </section>
-    <section class="cta">
+    ${state === 'apply' || state === 'checkout' ? plansSection() : ''}
+    ${state === 'paid' ? paidNext(handoff) : `<section class="cta">
       ${notice ? `<h2>${notice}</h2>` : `<h2>Your full campaign for $499</h2>
       <p>${state === 'checkout'
         ? sample?.sections ? 'We’ll use the published episode notes and the worksheet above to build your campaign. After checkout, we’ll email a private review link within 72 hours. You decide what goes live.' : 'We already have your episode. After checkout, we’ll finish your campaign and email you a private review link within 72 hours. You decide what goes live.'
         : 'Apply with your episode details. We’ll reply within 24 hours to confirm the direction and request the recording or transcript. Once we have your payment and complete brief, you’ll get a private review link within 72 hours.'}</p>
       ${action('end')}
-      <p>The first campaign is a one-time purchase. An optional $1,500 monthly membership covers two recordings a month.</p>
+      <p>The first campaign is a one-time purchase. An optional $1,500/month membership covers two recordings a month. Cancel anytime.</p>
       <a style="color:inherit" href="${escapeAttribute(config.marketingUrl)}/terms">Campaign terms and refund policy</a>`}
-    </section>
+    </section>`}
   </main>
   ${state === 'pending' ? `<script>
     let attempts = 0;
@@ -197,6 +210,28 @@ export function renderProspectPreview(prospect: Prospect, sample?: PreviewSample
     setTimeout(checkPayment, 2000);
   </script>` : ''}
 </body></html>`;
+}
+
+function plansSection(): string {
+  const credit = config.stripePilotCreditCoupon
+    ? '<p>Your $499 is credited toward month 1 if you upgrade within 14 days of delivery.</p>'
+    : '';
+  return `<section class="section"><div class="section-head"><h2>What you pay</h2><p>$499 once, no subscription required. The membership is optional.</p></div>
+    <div class="plan-grid">
+      <article class="card"><span>This campaign</span><p><b>$499 once.</b> No subscription required.</p></article>
+      <article class="card"><span>Optional next step</span><p><b>$1,500/month</b> for two recordings a month. Cancel anytime.</p>${credit}</article>
+    </div></section>`;
+}
+
+function paidNext(handoff?: PreviewHandoff): string {
+  const review = handoff?.reviewUrl
+    ? `<p>Your campaign is ready. This private link is the same one in your email.</p><a class="pilot" href="${escapeAttribute(handoff.reviewUrl)}">Open your review</a>`
+    : '<p>Payment received. We’re producing your campaign now and will email your private review link within 72 hours.</p>';
+  const credit = handoff?.credit ? '<p>Your $499 is credited toward month 1 if you start within 14 days of your review link.</p>' : '';
+  const membership = handoff?.membershipUrl
+    ? `<div class="plan-grid"><article class="card"><span>Optional membership</span><p><b>$1,500/month</b> for two recordings a month. Cancel anytime.</p>${credit}<a class="pilot" href="${escapeAttribute(handoff.membershipUrl)}">Start membership · $1,500/month</a></article></div>`
+    : '';
+  return `<section class="section handoff"><div class="section-head"><h2>What happens next</h2>${review}</div>${membership}</section>`;
 }
 
 
