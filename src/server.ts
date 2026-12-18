@@ -1,3 +1,4 @@
+import { activateCredit, restoreCredit } from './credit-setup.js';
 import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -13,15 +14,17 @@ import { ClientStore } from './client-store.js';
 import { rememberApproval, rememberRevision } from './memory.js';
 import { config } from './config.js';
 import { guidePageAsset, guidePageLive, guidePdfName, parseLead, thanksPage } from './guide-page.js';
+import { startMembershipFollowUps } from './follow-ups.js';
+import { deliverPilotHandoff } from './handoff.js';
 import { notifyOperator, sendApplicationEmails } from './notifications.js';
 import { firstContact, assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
 import { ProductionPipeline } from './pipeline.js';
 import { ProspectEngine } from './prospect-engine.js';
 import { type PreviewAction, previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
-import { CLIENT_REVISION_ROUNDS, leadsCsv, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
+import { CLIENT_REVISION_ROUNDS, leadsCsv, membershipCheckoutAllowed, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
 import { ProjectStore } from './store.js';
-import { paymentsEnabled, createCheckout, paymentIntentOf, paymentUpdate, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
+import { paymentsEnabled, createCheckout, paymentIntentOf, paymentUpdate, pilotCheckoutPaid, pilotCredit, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
 import { worksheetSchema, prospectPreviewSchema, prospectQualificationSchema, clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
@@ -45,6 +48,7 @@ const csvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 
 export async function createApp() {
   await store.initialize();
+  await restoreCredit();
   await prospectStore.initialize();
   await clientStore.initialize();
   const app = express();
@@ -65,17 +69,38 @@ export async function createApp() {
       : paymentIntent ? (await store.list()).find((item) => item.stripePaymentIntentId === paymentIntent) : undefined;
     if (!project) return response.json({ received: true });
     const update = paymentUpdate(event, project);
-    if (!update) return response.json({ received: true });
-    if (project.worksheet && !project.paidAt && update.patch.paidAt) {
-      const buyer = z.object({ email: z.string().email().max(200) }).safeParse(event.data.object.customer_details);
-      if (buyer.success) update.patch.intake = { ...project.intake, contactEmail: buyer.data.email };
-      update.message = 'Worksheet campaign paid through Stripe. Prepare the private review within 72 hours.';
+    let current = project;
+    if (update) {
+      if (project.worksheet && !project.paidAt && update.patch.paidAt) {
+        const buyer = z.object({ email: z.string().email().max(200) }).safeParse(event.data.object.customer_details);
+        if (buyer.success) update.patch.intake = { ...project.intake, contactEmail: buyer.data.email };
+        update.message = 'Worksheet campaign paid through Stripe. Prepare the private review within 72 hours.';
+      }
+      current = await store.update(project.id, update.patch, { type: 'note', message: update.message });
+      if (current.prospectId && update.patch.membershipStartedAt) {
+        await prospectStore.update(current.prospectId, { status: 'won', conversionValue: 1500 }, { type: 'conversion', message: 'Started the $1,500/month membership' }).catch(() => undefined);
+      }
+      alertOperator(`${update.message} · ${project.intake.companyName}`, [update.message, `Dashboard: ${config.publicUrl}/`], `afterword-stripe-${event.id}`);
     }
-    const updated = await store.update(project.id, update.patch, { type: 'note', message: update.message });
-    if (updated.prospectId && update.patch.membershipStartedAt) {
-      await prospectStore.update(updated.prospectId, { status: 'won', conversionValue: 1500 }, { type: 'conversion', message: 'Started the $1,500/month membership' }).catch(() => undefined);
+    // A retried pilot event still tries the customer email. The project records the send, so it goes out once.
+    if (pilotCheckoutPaid(event)) {
+      try {
+        await deliverPilotHandoff(store, current);
+        if (current.worksheet && current.mode === 'live' && current.status === 'intake' &&
+            current.paidPlan === 'pilot' && !current.refundedAt && current.intake.contactEmail &&
+            event.data.object.amount_total === 49900 && event.data.object.currency === 'usd') {
+          const queued = await store.claimOnce(current.id, p => {
+            if (p.status !== 'intake' || p.refundedAt) return false;
+            p.status = 'queued';
+            return true;
+          });
+          if (queued) pipeline.enqueue(current.id);
+        }
+      } catch (error) {
+        console.error('Pilot handoff email failed:', error);
+        return response.status(500).json({ error: 'Customer email failed' });
+      }
     }
-    alertOperator(`${update.message} · ${project.intake.companyName}`, [update.message, `Dashboard: ${config.publicUrl}/`], `afterword-stripe-${event.id}`);
     response.json({ received: true });
   }));
   app.use(express.json({ limit: '2mb' }));
@@ -185,17 +210,27 @@ export async function createApp() {
     if (plan === 'pilot' && !project.paidAt && !reviewAvailable(project) && !hasSource(project)) {
       return response.status(409).send(successPage('One step before payment', 'We need the recording or a transcript of your episode first. Reply to our email with it and we will send the payment link once it is in.'));
     }
-    if (project.refundedAt || (plan === 'membership' && (!project.paidAt || project.status !== 'approved'))) {
+    if (project.refundedAt) return response.status(409).send('This payment is unavailable. Please contact Afterword.');
+    if (plan === 'membership' && project.membershipStartedAt && !project.membershipEndedAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
+    if (plan === 'membership' && request.query.credit === '499' && !pilotCredit(project)) {
+      return response.redirect(303, '/review/' + encodeURIComponent(project.reviewToken) + '?price=changed');
+    }
+    if (plan === 'membership' && !membershipCheckoutAllowed(project)) {
       return response.status(409).send('This payment is unavailable. Please contact Afterword.');
     }
     if (plan === 'pilot' && project.paidAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
-    if (plan === 'membership' && project.membershipStartedAt && !project.membershipEndedAt) return response.redirect(303, `/review/${encodeURIComponent(project.reviewToken)}`);
     try {
-      response.redirect(303, await createCheckout(project, plan));
+      response.redirect(303, await createCheckout(project, plan, undefined, request.query.credit === '499'));
     } catch (error) {
       console.error(error);
       response.status(503).send(successPage('Payment is not available right now', 'Please reply to our email and we will send you a payment link.'));
     }
+  }));
+  app.post('/api/review/:token/stop-reminders', asyncHandler(async (request, response) => {
+    const project = (await store.list()).find(item => item.reviewToken === request.params.token);
+    if (!project) return response.sendStatus(404);
+    await store.update(project.id, { membershipOptOut: true });
+    response.send(successPage('Reminders stopped', 'Your campaign and delivery emails are unchanged.'));
   }));
   app.post('/api/review/:token', intakeLimiter, asyncHandler(async (request, response) => {
     const project = (await store.list()).find((item) => item.reviewToken === request.params.token);
@@ -273,7 +308,8 @@ export async function createApp() {
     if (request.query.paymentStatus === '1') {
       return response.json({ paid: state === 'paid' });
     }
-    response.type('html').send(renderProspectPreview(prospect, sample, state === 'checkout' && request.query.confirming === '1' ? 'pending' : state));
+    const view = state === 'checkout' && request.query.confirming === '1' ? 'pending' : state;
+    response.type('html').send(renderProspectPreview(prospect, sample, view));
     void recordPreviewView(prospect.id).catch((error: unknown) => console.error('Preview view tracking failed:', error));
   }));
   app.get('/preview/:token/sample/:name', asyncHandler(async (request, response) => {
@@ -478,10 +514,26 @@ export async function createApp() {
   }));
 
   app.use('/api/projects', operatorOnly);
+  app.post('/api/projects/activate-credit', asyncHandler(async (request, response) => {
+    if (request.body?.confirm !== 'USD499-once') return response.sendStatus(400);
+    try { response.json(await activateCredit()); }
+    catch (error) { response.status(502).json({ error: error instanceof Error ? error.message : 'Activation failed' }); }
+  }));
   app.get('/api/projects/settings', (_request, response) => response.json({
     pilot: paymentsEnabled('pilot'), membership: paymentsEnabled('membership'),
     coupon: Boolean(config.stripePilotCreditCoupon), postal: Boolean(config.postalAddress),
     base: config.publicUrl.replace(/\/$/, ''),
+  }));
+  app.post('/api/projects/:id/next-episodes', asyncHandler(async (request, response) => {
+    const id = param(request, 'id');
+    const project = await store.get(id);
+    if (!project) return response.sendStatus(404);
+    const titles = z.array(z.string().trim().min(4).max(300)).length(2).parse(request.body.titles);
+    if (new Set(titles.map(t => t.toLowerCase())).size !== 2 || titles.includes(project.intake.episodeTitle || '')) {
+      return response.status(400).json({ error: 'Choose two different upcoming campaigns' });
+    }
+    await store.update(id, { nextEpisodes: titles });
+    response.json({ saved: true });
   }));
   app.post('/api/projects/:id/review-sent', asyncHandler(async (request, response) => {
     const project = await store.get(param(request, 'id'));
@@ -560,6 +612,7 @@ export async function createApp() {
     response.status(202).json(project);
   }));
 
+  startMembershipFollowUps(store);
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
     const message = error instanceof Error ? error.message : String(error);
     const status = 'issues' in Object(error) ? 400 : 500;
