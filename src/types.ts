@@ -390,11 +390,43 @@ export interface Prospect {
   firstContactAt?: string;
   previewViews?: number;
   previewFirstViewedAt?: string;
+  /** Computed at read time from the preview analytics log; not stored on the prospect record. */
+  engagement?: ProspectEngagementSummary;
   appliedProjectId?: string;
   /** Finished production of the prospect's own episode, shown as a real sample on the Campaign Preview. */
   sampleProjectId?: string;
   error?: string;
   events: ProspectEvent[];
+}
+
+export type PreviewEngagementEventType = 'preview_view' | 'checkout_start' | 'sample_view' | 'pay_start';
+
+export interface PreviewEngagementEvent {
+  id: string;
+  at: string;
+  type: PreviewEngagementEventType;
+  prospectId: string;
+  previewToken: string;
+  isBot: boolean;
+  botReason?: string;
+  method: string;
+  path: string;
+  referer?: string;
+  userAgent?: string;
+  visitorHash: string;
+  asset?: string;
+}
+
+export interface ProspectEngagementSummary {
+  totalViews: number;
+  humanViews: number;
+  botViews: number;
+  uniqueHumanVisitors: number;
+  firstHumanViewAt?: string;
+  lastHumanViewAt?: string;
+  checkoutClicks: number;
+  lastCheckoutClickAt?: string;
+  sampleViews: number;
 }
 
 export const clientMemorySchema = z.object({

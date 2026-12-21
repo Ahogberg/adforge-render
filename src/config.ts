@@ -8,6 +8,8 @@ function integer(value: string | undefined, fallback: number): number {
 export const config = {
   port: integer(process.env.PORT, 3001),
   operatorKey: process.env.ADFORGE_OPERATOR_KEY || 'local-adforge-demo',
+  /** HMAC salt for privacy-friendly preview visitor hashes. Falls back to the operator key. */
+  analyticsSalt: process.env.ADFORGE_ANALYTICS_SALT || process.env.ADFORGE_OPERATOR_KEY || 'local-adforge-demo',
   allowedOrigins: (process.env.ADFORGE_ALLOWED_ORIGINS || 'http://localhost:3000')
     .split(',')
     .map((origin) => origin.trim())

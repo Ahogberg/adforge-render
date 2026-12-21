@@ -19,13 +19,15 @@ import { deliverPilotHandoff } from './handoff.js';
 import { notifyOperator, sendApplicationEmails } from './notifications.js';
 import { firstContact, assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
 import { ProductionPipeline } from './pipeline.js';
+import { buildPreviewEvent, classifyPreviewRequest, parseAnalyticsQuery, summarizeEngagement } from './preview-analytics.js';
+import { PreviewAnalyticsStore } from './preview-analytics-store.js';
 import { ProspectEngine } from './prospect-engine.js';
 import { type PreviewAction, previewSample, previewSampleFiles, renderProspectPreview, renderUnsubscribePage } from './prospect-preview.js';
 import { ProspectStore, SuppressedContactError } from './prospect-store.js';
 import { CLIENT_REVISION_ROUNDS, leadsCsv, membershipCheckoutAllowed, renderReviewPage, renderStatusPage, reviewAssetFiles, reviewAvailable, type PaymentReturn } from './review.js';
 import { ProjectStore } from './store.js';
 import { paymentsEnabled, createCheckout, paymentIntentOf, paymentUpdate, pilotCheckoutPaid, pilotCredit, projectIdOf, verifyStripeEvent, type Plan } from './stripe.js';
-import { worksheetSchema, prospectPreviewSchema, prospectQualificationSchema, clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type Project, type ProspectInput } from './types.js';
+import { worksheetSchema, prospectPreviewSchema, prospectQualificationSchema, clientMemorySchema, intakeSchema, prospectInputSchema, prospectStatusSchema, type PreviewEngagementEventType, type Project, type Prospect, type ProspectInput } from './types.js';
 
 mkdirSync(config.uploadDir, { recursive: true });
 mkdirSync(config.artifactDir, { recursive: true });
@@ -34,6 +36,7 @@ const store = new ProjectStore();
 const clientStore = new ClientStore();
 const pipeline = new ProductionPipeline(store, clientStore);
 const prospectStore = new ProspectStore();
+const previewAnalytics = new PreviewAnalyticsStore();
 const prospectEngine = new ProspectEngine(prospectStore);
 const upload = multer({
   dest: config.uploadDir,
@@ -50,6 +53,7 @@ export async function createApp() {
   await store.initialize();
   await restoreCredit();
   await prospectStore.initialize();
+  await previewAnalytics.initialize();
   await clientStore.initialize();
   const app = express();
   app.set('trust proxy', 1);
@@ -225,6 +229,11 @@ export async function createApp() {
       console.error(error);
       response.status(503).send(successPage('Payment is not available right now', 'Please reply to our email and we will send you a payment link.'));
     }
+    if (project.prospectId) {
+      void prospectStore.get(project.prospectId).then((prospect) => {
+        if (prospect) trackPreviewEngagement(request, prospect, 'pay_start');
+      }).catch((error: unknown) => console.error('Preview analytics failed:', error));
+    }
   }));
   app.post('/api/review/:token/stop-reminders', asyncHandler(async (request, response) => {
     const project = (await store.list()).find(item => item.reviewToken === request.params.token);
@@ -286,6 +295,7 @@ export async function createApp() {
     response.setHeader('Cache-Control', 'private, no-store');
     if (!order) return response.status(404).send('Campaign Preview is not available.');
     if (order.state !== 'checkout' || !order.project) {
+      trackPreviewEngagement(request, order.prospect, 'checkout_start');
       return response.redirect(303, `${config.previewBaseUrl}/${encodeURIComponent(order.prospect.previewToken)}`);
     }
     try {
@@ -293,6 +303,7 @@ export async function createApp() {
     } catch {
       response.status(503).send(successPage('Checkout unavailable', 'Please reply to your preview email for help.'));
     }
+    trackPreviewEngagement(request, order.prospect, 'checkout_start');
   }));
 
   app.get('/preview/:token', asyncHandler(async (request, response) => {
@@ -310,7 +321,7 @@ export async function createApp() {
     }
     const view = state === 'checkout' && request.query.confirming === '1' ? 'pending' : state;
     response.type('html').send(renderProspectPreview(prospect, sample, view));
-    void recordPreviewView(prospect.id).catch((error: unknown) => console.error('Preview view tracking failed:', error));
+    trackPreviewEngagement(request, prospect, 'preview_view');
   }));
   app.get('/preview/:token/sample/:name', asyncHandler(async (request, response) => {
     const prospect = await prospectStore.findByToken(param(request, 'token'));
@@ -320,6 +331,7 @@ export async function createApp() {
     response.setHeader('Cache-Control', 'private, max-age=300');
     response.setHeader('X-Robots-Tag', 'noindex');
     response.sendFile(file);
+    if (prospect) trackPreviewEngagement(request, prospect, 'sample_view', { asset: path.basename(file) });
   }));
 
   app.get('/unsubscribe/:token', asyncHandler(async (request, response) => {
@@ -336,8 +348,29 @@ export async function createApp() {
     response.type('html').send(renderUnsubscribePage(prospect.input.companyName));
   }));
 
+  app.use('/api/analytics', operatorOnly);
+  app.get('/api/analytics/previews', asyncHandler(async (request, response) => {
+    let query;
+    try { query = parseAnalyticsQuery(request.query); }
+    catch (error) { return response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid query' }); }
+    const [prospects, events] = await Promise.all([prospectStore.list(), previewAnalytics.list()]);
+    const selected = prospects.filter((prospect) => {
+      if (!prospect.preview) return false;
+      if (query.prospectId && prospect.id !== query.prospectId) return false;
+      if (query.token && prospect.previewToken !== query.token) return false;
+      return true;
+    });
+    const eventsByProspect = groupEvents(events);
+    response.json({
+      generatedAt: new Date().toISOString(),
+      includeBots: query.includeBots,
+      since: query.since ?? null,
+      prospects: selected.map((prospect) => previewAnalyticsRow(prospect, eventsByProspect.get(prospect.id) ?? [], query)),
+    });
+  }));
+
   app.use('/api/prospects', operatorOnly);
-  app.get('/api/prospects', asyncHandler(async (_request, response) => response.json(await prospectStore.list())));
+  app.get('/api/prospects', asyncHandler(async (_request, response) => response.json(await withEngagementList(await prospectStore.list()))));
   app.post('/api/prospects', asyncHandler(async (request, response) => {
     const input = prospectInputSchema.parse(request.body);
     try { response.status(201).json(await prospectStore.create(input, config.openaiKey ? 'live' : 'demo')); }
@@ -377,7 +410,7 @@ export async function createApp() {
   app.get('/api/prospects/:id', asyncHandler(async (request, response) => {
     const prospect = await prospectStore.get(param(request, 'id'));
     if (!prospect) return response.status(404).json({ error: 'Prospect not found' });
-    response.json(prospect);
+    response.json(await withEngagement(prospect));
   }));
   app.post('/api/prospects/:id/generate', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
@@ -681,14 +714,78 @@ async function linkReferral(project: Project): Promise<Project> {
   return store.update(project.id, { prospectId: prospect.id }, { type: 'note', message: `Applied from the Campaign Preview sent to ${prospect.input.companyName}` });
 }
 
-/** Ignores views before sending and the first minute after, when mail scanners prefetch links. */
-async function recordPreviewView(prospectId: string): Promise<void> {
+function trackPreviewEngagement(request: Request, prospect: Prospect, type: PreviewEngagementEventType, extra?: { asset?: string }): void {
+  void recordPreviewEngagement(request, prospect, type, extra).catch((error: unknown) => console.error('Preview analytics failed:', error));
+}
+
+async function recordPreviewEngagement(request: Request, prospect: Prospect, type: PreviewEngagementEventType, extra?: { asset?: string }): Promise<void> {
+  const signals = classifyPreviewRequest(request);
+  await previewAnalytics.record(buildPreviewEvent(prospect, type, signals, extra));
+  if (type === 'preview_view') await noteHumanPreviewView(prospect.id, signals.isBot);
+  if ((type === 'checkout_start' || type === 'pay_start') && !signals.isBot) await noteHumanCheckout(prospect);
+}
+
+/** Counts human opens after send. Mail-scanner prefetches in the first minute still skip the operator alert. */
+async function noteHumanPreviewView(prospectId: string, isBot: boolean): Promise<void> {
+  if (isBot) return;
   const prospect = await prospectStore.get(prospectId);
-  if (!prospect?.sentAt || Date.now() - Date.parse(prospect.sentAt) < 60_000) return;
+  if (!prospect?.sentAt) return;
   const views = (prospect.previewViews ?? 0) + 1;
   const first = views === 1;
   await prospectStore.update(prospectId, { previewViews: views, previewFirstViewedAt: prospect.previewFirstViewedAt ?? new Date().toISOString() }, first ? { type: 'note', message: 'Campaign Preview opened for the first time' } : undefined);
-  if (first) alertOperator(`Preview opened · ${prospect.input.companyName}`, [`${prospect.input.contactName || 'The contact'} (${prospect.input.contactEmail}) opened their Campaign Preview.`, `Preview: ${config.previewBaseUrl}/${prospect.previewToken}`], `afterword-preview-opened-${prospect.id}`);
+  if (first && Date.now() - Date.parse(prospect.sentAt) >= 60_000) {
+    alertOperator(`Preview opened · ${prospect.input.companyName}`, [`${prospect.input.contactName || 'The contact'} (${prospect.input.contactEmail}) opened their Campaign Preview.`, `Preview: ${config.previewBaseUrl}/${prospect.previewToken}`], `afterword-preview-opened-${prospect.id}`);
+  }
+}
+
+async function noteHumanCheckout(prospect: Prospect): Promise<void> {
+  if (!prospect.sentAt) return;
+  const current = await prospectStore.get(prospect.id);
+  if (!current) return;
+  const already = current.events.some((event) => event.message === 'Campaign Preview checkout started');
+  await prospectStore.update(prospect.id, {}, already ? undefined : { type: 'note', message: 'Campaign Preview checkout started' });
+  if (!already) {
+    alertOperator(`Checkout started · ${prospect.input.companyName}`, [`${prospect.input.contactName || 'The contact'} (${prospect.input.contactEmail}) started checkout from their Campaign Preview.`, `Preview: ${config.previewBaseUrl}/${prospect.previewToken}`], `afterword-preview-checkout-${prospect.id}`);
+  }
+}
+
+async function withEngagement(prospect: Prospect): Promise<Prospect> {
+  const events = await previewAnalytics.listByProspect(prospect.id);
+  return { ...prospect, engagement: summarizeEngagement(events).summary };
+}
+
+async function withEngagementList(prospects: Prospect[]): Promise<Prospect[]> {
+  const eventsByProspect = groupEvents(await previewAnalytics.list());
+  return prospects.map((prospect) => ({ ...prospect, engagement: summarizeEngagement(eventsByProspect.get(prospect.id) ?? []).summary }));
+}
+
+function groupEvents(events: Awaited<ReturnType<PreviewAnalyticsStore['list']>>): Map<string, typeof events> {
+  const grouped = new Map<string, typeof events>();
+  for (const event of events) {
+    const list = grouped.get(event.prospectId) ?? [];
+    list.push(event);
+    grouped.set(event.prospectId, list);
+  }
+  return grouped;
+}
+
+function previewAnalyticsRow(
+  prospect: Prospect,
+  events: Awaited<ReturnType<PreviewAnalyticsStore['list']>>,
+  query: { since?: string; includeBots: boolean },
+) {
+  const { summary, recentEvents } = summarizeEngagement(events, { includeBots: query.includeBots, since: query.since });
+  return {
+    prospectId: prospect.id,
+    previewToken: prospect.previewToken,
+    companyName: prospect.input.companyName,
+    contactName: prospect.input.contactName,
+    contactEmail: prospect.input.contactEmail,
+    status: prospect.status,
+    sentAt: prospect.sentAt ?? null,
+    ...summary,
+    recentEvents,
+  };
 }
 
 function normalizeIntake(body: Record<string, unknown>): Record<string, unknown> {

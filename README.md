@@ -71,7 +71,7 @@ When `STRIPE_PILOT_CREDIT_COUPON` is set, the preview, the review page, the hand
 
 Day 3 and day 7 after `reviewSentAt`, a paid $499 customer who has not started membership and has not been refunded gets a short follow-up with the review link and the membership checkout link. Each touch is stored on the project. The runner starts again after a restart and will not email the same touch twice. Follow-ups stay off unless customer email and `STRIPE_PRICE_MEMBERSHIP` are both configured.
 
-Authenticated operator routes require `x-adforge-key: <ADFORGE_OPERATOR_KEY>`.
+Authenticated operator routes require `x-adforge-key: <ADFORGE_OPERATOR_KEY>`. Preview engagement is available at `GET /api/analytics/previews`.
 
 ## Brand memory
 
@@ -86,7 +86,7 @@ Each client company (keyed by website domain) has a reusable memory that is sent
 5. Send with `{ "confirm": true }` to `POST /api/prospects/:id/send`.
 6. Track replies and conversions through `POST /api/prospects/:id/status`.
 
-Opening a sent Campaign Preview is logged on the prospect (views in the first minute after sending are ignored as mail-scanner prefetches) and the first open notifies `ADFORGE_INTAKE_NOTIFY_TO`. Opt-outs go on a do-not-contact list keyed by email address, which blocks later imports, approvals, and sends even under a new source URL. Add an address or a whole domain with `POST /api/suppressions` and `{ "value": "@example.com" }`.
+Opening a sent Campaign Preview is logged on the prospect and in `data/preview-analytics.json`. Obvious bots, crawlers, prefetchers, and `HEAD` requests are stored with `isBot` so they do not inflate human counts. The first human open after sending notifies `ADFORGE_INTAKE_NOTIFY_TO`, except in the first minute after send when mail scanners commonly prefetch links. Checkout clicks from `POST /preview/:token/checkout` (and `/pay/:token` when the payment belongs to a prospect) are recorded the same way. Operators and the follow-up assistant can read `GET /api/analytics/previews` with optional `since=<ISO timestamp>` and `includeBots=true|false` (human events by default). `GET /api/prospects` and `GET /api/prospects/:id` also include a lightweight `engagement` summary. Analytics writes never block the preview or checkout response. Opt-outs go on a do-not-contact list keyed by email address, which blocks later imports, approvals, and sends even under a new source URL. Add an address or a whole domain with `POST /api/suppressions` and `{ "value": "@example.com" }`.
 
 By default step five does not send anything. It returns the exact approved email (recipient, subject, body with the Campaign Preview and opt-out links) for you to send from a warmed outreach mailbox, and `POST /api/prospects/:id/mark-sent` with `{ "confirm": true }` records it as sent. Resend is used only for transactional mail (application confirmations, operator alerts): its acceptable use policy prohibits cold outreach, and a suspended account would also stop client mail. Automatic sending through Resend exists only behind the explicit `ADFORGE_OUTREACH_VIA_RESEND=true` opt-in; leave it off. The engine never discovers or guesses personal email addresses; import only business contacts you are permitted to approach, respect regional marketing rules, and honor suppression immediately.
 
