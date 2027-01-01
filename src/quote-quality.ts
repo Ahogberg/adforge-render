@@ -240,3 +240,22 @@ function clockSeconds(value: string | undefined): number | undefined {
   if (match[3] === undefined) return a * 60 + b;
   return a * 3600 + b * 60 + Number(match[3]);
 }
+
+/**
+ * The person a featured quote should be credited to, when it is a named guest rather than the client's
+ * expert: transcript labels such as "A (part 2)" or "Speaker 1" and hosts never count as a name.
+ */
+export function guestSpeaker(label: string | undefined, expertName: string | undefined): string | undefined {
+  if (!label) return undefined;
+  const name = speakerName(label);
+  if (isGenericSpeaker(label) || isHostSpeaker(label) || isExpertSpeaker(label, expertName)) return undefined;
+  // Diarization labels are single letters or numbers; only a real name (two letters or more, with a capital) credits a guest.
+  if (!/[A-Z][a-z]/.test(name) || name.length < 3) return undefined;
+  return name;
+}
+
+/** The speaker the campaign's source references give for this quote, if any. */
+export function referencedSpeaker(bundle: CampaignBundle, quote: string): string | undefined {
+  const key = quoteKey(quote);
+  return bundle.sourceReferences.find((reference) => quoteKey(reference.quote) === key)?.speaker;
+}
