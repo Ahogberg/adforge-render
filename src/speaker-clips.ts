@@ -4,7 +4,7 @@ import type { Browser } from 'playwright';
 import { transcribeWords, type TimedWord } from './ai.js';
 import { displayQuote, escapeHtml, type DesignSystem } from './design.js';
 import { ffmpegAvailable, probeUpload, runFfmpeg, verticalVersion } from './media.js';
-import { collectClipQuotes, rankSpokenQuotes, SPEAKER_QUOTE_MAX_WORDS } from './quote-quality.js';
+import { collectClipQuotes, guestSpeaker, rankSpokenQuotes, referencedSpeaker, SPEAKER_QUOTE_MAX_WORDS } from './quote-quality.js';
 import { parseTimestamp, parseTranscriptSegments, type TranscriptSegment } from './quality.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import type { CampaignBundle, Project, VideoArtifact } from './types.js';
@@ -25,6 +25,8 @@ export interface ClipWindow {
   headline: string;
   quote: string;
   timestamp: string;
+  /** Set when the quote is a named guest's, so the clip credits the guest instead of the expert. */
+  speaker?: string;
 }
 
 export interface Caption { start: number; end: number; text: string }
@@ -46,7 +48,8 @@ export function planSpeakerClips(bundle: CampaignBundle, transcript: string, med
     const window = expandWindow(segments, index, candidate.quote, mediaDuration);
     if (!window) continue;
     if (windows.some((existing) => window.start < existing.end && existing.start < window.end)) continue;
-    windows.push({ ...window, headline: candidate.headline, quote: candidate.quote, timestamp: formatClock(segments[index]?.start ?? window.start) });
+    const speaker = guestSpeaker(candidate.speaker || referencedSpeaker(bundle, candidate.quote), options?.expertName);
+    windows.push({ ...window, headline: candidate.headline, quote: candidate.quote, timestamp: formatClock(segments[index]?.start ?? window.start), ...(speaker ? { speaker } : {}) });
   }
   return windows.sort((a, b) => a.start - b.start);
 }
@@ -345,7 +348,7 @@ html,body{background:transparent!important}
 `;
 
 function frameHtml(project: Project, window: ClipWindow, kind: VideoArtifact['kind']): string {
-  const expert = expertParts(project);
+  const expert = window.speaker ? { name: window.speaker, role: `Guest on ${project.intake.companyName}'s ${project.intake.sourceType}` } : expertParts(project);
   return `<div class="frame"><div class="glow"></div>
     <div class="abs topbar label"><span><b>${escapeHtml(project.intake.companyName)}</b></span><span>From the ${escapeHtml(project.intake.sourceType)}</span></div>
     <div class="abs topline"></div>

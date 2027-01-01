@@ -4,7 +4,7 @@ import type { Browser } from 'playwright';
 import { displayQuote, escapeHtml, unitRatio, type DesignSystem } from './design.js';
 import { audioEnvelope, encodeJpegFrames, ffmpegAvailable, probeUpload, verticalVersion } from './media.js';
 import { parseTranscriptSegments } from './quality.js';
-import { collectClipQuotes, MOTION_QUOTE_MAX_WORDS, quoteKey, rankSpokenQuotes } from './quote-quality.js';
+import { collectClipQuotes, guestSpeaker, MOTION_QUOTE_MAX_WORDS, quoteKey, rankSpokenQuotes, referencedSpeaker } from './quote-quality.js';
 import { locateSpokenQuote, type SpokenQuote } from './speaker-clips.js';
 import { expertParts, loadDocument, socialDocument, SOCIAL_HEIGHT, SOCIAL_WIDTH } from './social.js';
 import { effectiveLayout, type CampaignBundle, type Project, type VideoArtifact } from './types.js';
@@ -14,7 +14,7 @@ const MAX_CLIPS = 2;
 
 export type MotionSpec =
   | { kind: 'stat'; setup: string; value: string; label: string; payoff: string; timestamp: string }
-  | { kind: 'quote'; quote: string; timestamp?: string; voice?: Voice };
+  | { kind: 'quote'; quote: string; timestamp?: string; voice?: Voice; speaker?: string };
 
 /** The speaker saying the quote: where it is in the recording, when each displayed word lands, and its loudness per frame. */
 interface Voice { spoken: SpokenQuote; offset: number; times: number[]; envelope: number[] }
@@ -47,7 +47,8 @@ export function planMotionClips(bundle: CampaignBundle, options?: { transcript?:
   );
   for (const quote of quotes) {
     if (specs.length >= MAX_CLIPS) break;
-    specs.push({ kind: 'quote', quote: quote.quote, timestamp: quote.timestamp });
+    const speaker = guestSpeaker(quote.speaker || referencedSpeaker(bundle, quote.quote), options?.expertName);
+    specs.push({ kind: 'quote', quote: quote.quote, timestamp: quote.timestamp, ...(speaker ? { speaker } : {}) });
   }
   return specs.slice(0, MAX_CLIPS);
 }
@@ -170,7 +171,8 @@ const SCENE_CSS = `
 `;
 
 function sceneHtml(project: Project, design: DesignSystem, spec: MotionSpec, theme: SceneTheme = 'dark'): string {
-  const expert = expertParts(project);
+  // A guest's words are credited to the guest, never to the client's expert.
+  const expert = spec.kind === 'quote' && spec.speaker ? { name: spec.speaker, role: `Guest on ${project.intake.companyName}'s ${project.intake.sourceType}` } : expertParts(project);
   const sourceType = project.intake.sourceType;
   const cta = project.bundle?.landingPage.buttonLabel || 'Get the guide';
   const chrome = `

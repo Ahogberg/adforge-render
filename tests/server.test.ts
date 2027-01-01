@@ -94,4 +94,20 @@ describe('production API', () => {
       .expect(201);
     expect(response.body.created + response.body.duplicates).toBe(1);
   });
+
+  it('lets the operator correct preview copy by hand, within limits', async () => {
+    const KEY = 'local-adforge-demo';
+    const created = await request(app).post('/api/prospects/demo/create').set('x-adforge-key', KEY).expect(202);
+    const id = created.body.id as string;
+    let prospect = created.body;
+    for (let i = 0; i < 50 && !prospect.preview; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      prospect = (await request(app).get(`/api/prospects/${id}`).set('x-adforge-key', KEY)).body;
+    }
+    await request(app).post(`/api/prospects/${id}/preview`).send({ whyNow: 'New intro' }).expect(401);
+    await request(app).post(`/api/prospects/${id}/preview`).set('x-adforge-key', KEY).send({ outreachBody: 'no' }).expect(400);
+    const edited = await request(app).post(`/api/prospects/${id}/preview`).set('x-adforge-key', KEY).send({ whyNow: 'One episode, turned into the guide your clients keep.' }).expect(200);
+    expect(edited.body.preview.whyNow).toBe('One episode, turned into the guide your clients keep.');
+    expect(edited.body.preview.guideTitle).toBe(prospect.preview.guideTitle);
+  });
 });
