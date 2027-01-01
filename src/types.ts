@@ -388,7 +388,8 @@ export interface Prospect {
   replyNote?: string;
   conversionValue?: number;
   firstContactAt?: string;
-  followUpAt?: string;
+  /** When each follow-up was sent, oldest first. */
+  followUpsAt?: string[];
   /** An email handed to the outreach assistant and not yet confirmed as sent. */
   outreachClaim?: { kind: 'first' | 'follow-up'; claimedAt: string };
   /** Emailed by hand before the shared queue existed, so no automatic follow-up. */

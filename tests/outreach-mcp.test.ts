@@ -88,7 +88,7 @@ describe('outreach queue', () => {
     await expect(queue.confirmSent(item.id)).rejects.toThrow(/no claimed/);
   });
 
-  it('allows one follow-up after four days and none after a reply', async () => {
+  it('allows two spaced follow-ups and none after a reply', async () => {
     await ready();
     const [silent, replied] = [await add(), await add()];
     for (const item of [silent, replied]) { await first(item.id); await queue.confirmSent(item.id); }
@@ -98,9 +98,14 @@ describe('outreach queue', () => {
     await queue.recordReply(replied.input.contactEmail, 'question', 'Asked about price');
     now = days(4);
     await expect(followUp(replied.id)).rejects.toThrow(/No follow-up due/);
-    expect((await followUp(silent.id)).email.body).toContain('last email');
+    expect((await followUp(silent.id)).email.body).toContain('quick follow-up');
     await queue.confirmSent(silent.id);
     now = days(10);
+    await expect(followUp(silent.id)).rejects.toThrow(/No follow-up due/);
+    now = days(11);
+    expect((await followUp(silent.id)).email.body).toContain('won’t email you about it again');
+    await queue.confirmSent(silent.id);
+    now = days(30);
     await expect(followUp(silent.id)).rejects.toThrow(/No follow-up due/);
   });
 

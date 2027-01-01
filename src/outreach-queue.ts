@@ -6,12 +6,13 @@ import type { Prospect } from './types.js';
 /**
  * The rules for outreach sent by an assistant (Grok Bot) from the outreach mailbox.
  * The assistant may only send what it has claimed here, so the limits hold even when
- * it misreads its instructions: one first email and one follow-up per company, a daily
+ * it misreads its instructions: one first email and two follow-ups per company, a daily
  * cap, weekdays only, United States only, and nothing after a reply, bounce or opt-out.
  */
 export class OutreachRefused extends Error {}
 
-export const FOLLOW_UP_AFTER_DAYS = 4;
+/** Days of silence before the first and the second follow-up. */
+export const FOLLOW_UP_AFTER_DAYS = [4, 7];
 const TIME_ZONE = 'America/New_York';
 const DAY = 86_400_000;
 const FIRST_STATUSES = ['imported', 'preview-ready', 'failed'];
@@ -60,7 +61,7 @@ function wasContacted(prospect: Prospect): boolean {
 
 /** Claims count from the moment they are handed out, so an unconfirmed send still uses up the day. */
 export function sentOn(prospects: Prospect[], day: string): number {
-  return prospects.flatMap((item) => [item.firstContactAt, item.followUpAt, item.sentAt, item.outreachClaim?.claimedAt])
+  return prospects.flatMap((item) => [item.firstContactAt, ...(item.followUpsAt ?? []), item.sentAt, item.outreachClaim?.claimedAt])
     .filter((at) => at && localDay(new Date(at)) === day).length;
 }
 
@@ -73,20 +74,25 @@ function firstEmailCandidate(prospect: Prospect, prospects: Prospect[]): boolean
 }
 
 function followUpDue(prospect: Prospect, now: Date): boolean {
-  return Boolean(prospect.mode === 'live' && prospect.input.contactEmail && prospect.firstContactAt && !prospect.followUpAt && !prospect.sentAt &&
+  const earlier = prospect.followUpsAt ?? [];
+  const wait = FOLLOW_UP_AFTER_DAYS[earlier.length];
+  const last = earlier.at(-1) ?? prospect.firstContactAt;
+  return Boolean(prospect.mode === 'live' && prospect.input.contactEmail && last && wait && !prospect.sentAt &&
     !prospect.outreachClaim && !prospect.contactedBeforeQueue && FIRST_STATUSES.includes(prospect.status) &&
-    now.getTime() - Date.parse(prospect.firstContactAt) >= FOLLOW_UP_AFTER_DAYS * DAY);
+    now.getTime() - Date.parse(last) >= wait * DAY);
 }
 
 export function followUp(prospect: Prospect): ComposedOutreach {
   const name = prospect.input.contactName.trim().split(/\s+/)[0];
+  const final = (prospect.followUpsAt ?? []).length + 1 >= FOLLOW_UP_AFTER_DAYS.length;
   return {
     to: prospect.input.contactEmail,
     subject: 'Re: ' + firstContact(prospect, '').subject,
     body: [
       name ? 'Hi ' + name + ',' : 'Hi,',
-      'A quick follow-up on my note about “' + prospect.input.sourceTitle + '”. Would an outline of the guide be useful? A one-word yes is enough and I’ll send it here.',
-      'This is my last email about it unless I hear from you.',
+      final
+        ? 'One last note about a guide based on “' + prospect.input.sourceTitle + '”. If you’d like to see the outline, just reply yes. Otherwise I won’t email you about it again.'
+        : 'A quick follow-up on my note about “' + prospect.input.sourceTitle + '”. Would an outline of the guide be useful? A one-word yes is enough and I’ll send it here.',
       'Andreas Högberg\nAfterword · Editorial services\n' + config.postalAddress,
       'Commercial offer. Reply “no” to opt out.',
     ].join('\n\n'),
@@ -196,7 +202,7 @@ export class OutreachQueue {
           throw new OutreachRefused('Use a specific observation from the episode, 15–500 characters, without links or web addresses');
         }
       } else {
-        if (!followUpDue(prospect, now)) throw new OutreachRefused('No follow-up due: one follow-up only, at least four days after the first email, and never after a reply');
+        if (!followUpDue(prospect, now)) throw new OutreachRefused('No follow-up due: two at most, after 4 and then 7 days of silence, and never after a reply');
         email = followUp(prospect);
       }
       prospect.outreachClaim = { kind, claimedAt: now.toISOString() };
@@ -211,7 +217,7 @@ export class OutreachQueue {
       if (!prospect?.outreachClaim) throw new OutreachRefused('There is no claimed email for this prospect');
       const { kind } = prospect.outreachClaim;
       const at = this.now().toISOString();
-      if (kind === 'first') prospect.firstContactAt = at; else prospect.followUpAt = at;
+      if (kind === 'first') prospect.firstContactAt = at; else prospect.followUpsAt = [...(prospect.followUpsAt ?? []), at];
       prospect.outreachClaim = undefined;
       this.log(prospect, `${kind === 'first' ? 'First email' : 'Follow-up'} sent by Grok Bot${gmailMessageId ? ` (Gmail ${gmailMessageId})` : ''}`);
       return { prospectId: id, kind, sentAt: at };
