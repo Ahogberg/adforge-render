@@ -84,7 +84,17 @@ function followUpDue(prospect: Prospect, now: Date): boolean {
     now.getTime() - Date.parse(last) >= wait * DAY);
 }
 
-export function followUp(prospect: Prospect): ComposedOutreach {
+/** The new-year line in the first follow-up reads as stale later on, so it drops out after this US Eastern day. */
+const NEW_YEAR_LINE_UNTIL = '2027-02-07';
+
+function firstFollowUpText(prospect: Prospect, now: Date): string {
+  const opening = 'A quick follow-up on my note about your episode “' + prospect.input.sourceTitle + '”.';
+  if (localDay(now) > NEW_YEAR_LINE_UNTIL) return opening + ' Would you like to see a preview of the guide? A one-word yes is enough.';
+  return opening + ' If getting more out of the podcast is on your list for 2027, this episode is an easy place to start.\n\n' +
+    (prospect.preview ? 'Want me to send the preview?' : 'Want me to put a preview together?');
+}
+
+export function followUp(prospect: Prospect, now: Date): ComposedOutreach {
   const name = prospect.input.contactName.trim().split(/\s+/)[0];
   const final = (prospect.followUpsAt ?? []).length + 1 >= FOLLOW_UP_AFTER_DAYS.length;
   return {
@@ -94,7 +104,7 @@ export function followUp(prospect: Prospect): ComposedOutreach {
       name ? 'Hi ' + name + ',' : 'Hi,',
       final
         ? 'One last note about your episode “' + prospect.input.sourceTitle + '”. If you’d like to see a preview of the guide, just reply yes. Otherwise I won’t email you about it again.'
-        : 'A quick follow-up on my note about your episode “' + prospect.input.sourceTitle + '”. Would you like to see a preview of the guide? A one-word yes is enough.',
+        : firstFollowUpText(prospect, now),
       emailSignature(),
       OPT_OUT_LINE,
     ].join('\n\n'),
@@ -219,7 +229,7 @@ export class OutreachQueue {
         prospect.outreachSubject = email.subject;
       } else {
         if (!followUpDue(prospect, now)) throw new OutreachRefused('No follow-up due: two at most, after 4 and then 7 days of silence, and never after a reply');
-        email = followUp(prospect);
+        email = followUp(prospect, now);
       }
       prospect.outreachClaim = { kind, claimedAt: now.toISOString() };
       this.log(prospect, `${kind === 'first' ? 'First email' : 'Follow-up'} claimed for sending: ${email.body}`);
