@@ -70,8 +70,9 @@ describe('outreach queue', () => {
     const claimed = results.flatMap((item) => item.status === 'fulfilled' ? [item.value] : []);
     expect(claimed).toHaveLength(2);
     expect(claimed[0]!.email.body).toContain('Test Street 1');
-    expect(claimed[0]!.email.body).toContain('opt out');
+    expect(claimed[0]!.email.body).toContain('reply “no”');
     expect(claimed[0]!.email.body).not.toMatch(/https?:/);
+    expect(claimed[0]!.email.body).toContain('Want me to put together a preview');
     expect((await queue.status()).remainingToday).toBe(0);
     await queue.release(claimed[0]!.prospectId, 'Gmail was unavailable');
     await first(all[2]!.id);
@@ -107,6 +108,18 @@ describe('outreach queue', () => {
     await queue.confirmSent(silent.id);
     now = days(30);
     await expect(followUp(silent.id)).rejects.toThrow(/No follow-up due/);
+  });
+
+  it('names the guest, keeps follow-ups in the same thread and only claims a preview that exists', async () => {
+    await ready();
+    const item = await add();
+    await store.transaction((data) => { data.prospects[0]!.preview = {} as never; });
+    const { email } = await queue.claim(item.id, 'first', { observation, audience: 'owners who are thinking about selling', guest: 'Don King', checkedInbox: true });
+    expect(email.subject).toBe('Your episode with Don King');
+    expect(email.body).toContain('guide for owners who are thinking about selling. I’ve put together a preview');
+    await queue.confirmSent(item.id);
+    now = days(4);
+    expect((await queue.claim(item.id, 'follow-up', { checkedInbox: true })).email.subject).toBe('Re: Your episode with Don King');
   });
 
   it('blocks a company for good after an opt-out', async () => {

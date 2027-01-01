@@ -43,7 +43,7 @@ export const config = {
   /** Key for the outreach assistant (Grok Bot), at least 32 characters. Opens /mcp/outreach only; blank turns it off. */
   outreachAgentKey: process.env.ADFORGE_OUTREACH_AGENT_KEY?.trim() || '',
   /** First emails and follow-ups per US Eastern day through the assistant. 0 pauses sending. */
-  outreachDailyCap: Math.min(50, Math.max(0, integer(process.env.ADFORGE_OUTREACH_DAILY_CAP, 10))),
+  outreachDailyCap: Math.min(50, Math.max(0, integer(process.env.ADFORGE_OUTREACH_DAILY_CAP, 5))),
   intakeFrom: process.env.ADFORGE_INTAKE_FROM || process.env.ADFORGE_OUTREACH_FROM || '',
   intakeReplyTo: process.env.ADFORGE_INTAKE_REPLY_TO || process.env.ADFORGE_OUTREACH_REPLY_TO || '',
   intakeNotifyTo: process.env.ADFORGE_INTAKE_NOTIFY_TO || '',

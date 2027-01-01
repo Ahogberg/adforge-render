@@ -388,6 +388,8 @@ export interface Prospect {
   replyNote?: string;
   conversionValue?: number;
   firstContactAt?: string;
+  /** Subject of the first email, so follow-ups stay in its thread. */
+  outreachSubject?: string;
   /** When each follow-up was sent, oldest first. */
   followUpsAt?: string[];
   /** An email handed to the outreach assistant and not yet confirmed as sent. */

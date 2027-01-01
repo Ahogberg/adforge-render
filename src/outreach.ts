@@ -14,18 +14,24 @@ export function outreachSendsAutomatically(): boolean {
   return Boolean(config.outreachViaResend && config.resendKey && config.outreachFrom);
 }
 
-export function firstContact(prospect: Prospect, observation: string): ComposedOutreach {
+export const OPT_OUT_LINE = 'This is a commercial email. If it isn’t relevant, just reply “no” and I won’t write again.';
+
+/** The link-free first email. It only says a preview exists when one does. */
+export function firstContact(prospect: Prospect, observation: string, details: { audience?: string; guest?: string } = {}): ComposedOutreach {
   const { contactName, contactEmail, sourceTitle } = prospect.input;
   const name = contactName.trim().split(/\s+/)[0];
+  const guide = 'I think that would make a good short guide for ' + (details.audience?.trim() || 'your listeners') + '.';
   return {
     to: contactEmail,
-    subject: 'An idea for ' + sourceTitle,
+    subject: details.guest?.trim() ? 'Your episode with ' + details.guest.trim() : 'Your episode “' + sourceTitle + '”',
     body: [
       name ? 'Hi ' + name + ',' : 'Hi,',
       observation,
-      'I’d like to turn that into a short guide for your audience. May I send you an outline here?',
-      'Andreas Högberg\nAfterword · Editorial services\n' + config.postalAddress,
-      'Commercial offer. Reply “no” to opt out.',
+      prospect.preview
+        ? guide + ' I’ve put together a preview based on the episode.\n\nWant me to send it over?'
+        : guide + '\n\nWant me to put together a preview and send it over?',
+      'Andreas Högberg\nAfterword\n' + config.postalAddress,
+      OPT_OUT_LINE,
     ].join('\n\n'),
   };
 }

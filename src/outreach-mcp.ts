@@ -74,6 +74,8 @@ function buildServer(store: ProspectStore, queue: OutreachQueue, alert: Alert): 
     inputSchema: {
       prospectId: z.string().max(100), kind: z.enum(['first', 'follow-up']),
       observation: z.string().max(500).optional().describe('First emails only: one or two English sentences about something specific said in the episode. No links.'),
+      audience: z.string().trim().min(5).max(80).optional().describe('First emails: who the guide would help, completing "a good short guide for ...", e.g. "owners who are thinking about selling".'),
+      guest: z.string().trim().min(3).max(80).optional().describe('First emails: the guest\'s full name, if the episode has one.'),
       confirmUnitedStates: z.boolean().optional(),
       checkedInbox: z.boolean().describe('True only if the inbox was read in this run and every reply recorded.'),
     }, annotations: write,

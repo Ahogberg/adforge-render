@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { firstContact, type ComposedOutreach } from './outreach.js';
+import { firstContact, OPT_OUT_LINE, type ComposedOutreach } from './outreach.js';
 import type { ProspectStore } from './prospect-store.js';
 import type { Prospect } from './types.js';
 
@@ -87,14 +87,14 @@ export function followUp(prospect: Prospect): ComposedOutreach {
   const final = (prospect.followUpsAt ?? []).length + 1 >= FOLLOW_UP_AFTER_DAYS.length;
   return {
     to: prospect.input.contactEmail,
-    subject: 'Re: ' + firstContact(prospect, '').subject,
+    subject: 'Re: ' + (prospect.outreachSubject ?? firstContact(prospect, '').subject),
     body: [
       name ? 'Hi ' + name + ',' : 'Hi,',
       final
-        ? 'One last note about a guide based on “' + prospect.input.sourceTitle + '”. If you’d like to see the outline, just reply yes. Otherwise I won’t email you about it again.'
-        : 'A quick follow-up on my note about “' + prospect.input.sourceTitle + '”. Would an outline of the guide be useful? A one-word yes is enough and I’ll send it here.',
-      'Andreas Högberg\nAfterword · Editorial services\n' + config.postalAddress,
-      'Commercial offer. Reply “no” to opt out.',
+        ? 'One last note about your episode “' + prospect.input.sourceTitle + '”. If you’d like to see a preview of the guide, just reply yes. Otherwise I won’t email you about it again.'
+        : 'A quick follow-up on my note about your episode “' + prospect.input.sourceTitle + '”. Would you like to see a preview of the guide? A one-word yes is enough.',
+      'Andreas Högberg\nAfterword\n' + config.postalAddress,
+      OPT_OUT_LINE,
     ].join('\n\n'),
   };
 }
@@ -177,7 +177,7 @@ export class OutreachQueue {
   }
 
   /** Reserves one email and returns its exact text. The reservation and every check happen in one write. */
-  async claim(id: string, kind: 'first' | 'follow-up', options: { observation?: string; confirmUnitedStates?: boolean; checkedInbox: boolean }) {
+  async claim(id: string, kind: 'first' | 'follow-up', options: { observation?: string; audience?: string; guest?: string; confirmUnitedStates?: boolean; checkedInbox: boolean }) {
     return this.store.transaction((data) => {
       const now = this.now();
       const prospect = data.prospects.find((item) => item.id === id);
@@ -197,10 +197,11 @@ export class OutreachQueue {
           prospect.input.country = 'United States';
         }
         const observation = (options.observation ?? '').trim();
-        email = firstContact(prospect, observation);
-        if (observation.length < 15 || observation.length > 500 || LINK.test(email.subject + ' ' + observation)) {
+        email = firstContact(prospect, observation, options);
+        if (observation.length < 15 || observation.length > 500 || LINK.test([email.subject, observation, options.audience ?? ''].join(' '))) {
           throw new OutreachRefused('Use a specific observation from the episode, 15–500 characters, without links or web addresses');
         }
+        prospect.outreachSubject = email.subject;
       } else {
         if (!followUpDue(prospect, now)) throw new OutreachRefused('No follow-up due: two at most, after 4 and then 7 days of silence, and never after a reply');
         email = followUp(prospect);
