@@ -5,11 +5,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
-import { OutreachQueue } from '../src/outreach-queue.js';
+import { followUp, OutreachQueue } from '../src/outreach-queue.js';
+import { firstContact } from '../src/outreach.js';
 import { ProspectStore } from '../src/prospect-store.js';
 import { createApp } from '../src/server.js';
 import { classifyMx, lookupMailProvider } from '../src/mail-provider.js';
-import { prospectInputSchema, type MailProvider } from '../src/types.js';
+import { prospectInputSchema, type MailProvider, type Prospect } from '../src/types.js';
 
 const AGENT_KEY = 'test-agent-key-that-is-long-enough-000';
 vi.mock('../src/config.js', async (importOriginal) => {
@@ -110,6 +111,24 @@ describe('outreach queue', () => {
     await queue.confirmSent(silent.id);
     now = days(30);
     await expect(followUp(silent.id)).rejects.toThrow(/No follow-up due/);
+  });
+
+  it('uses the 2027 line only in the first follow-up and only until 7 February', async () => {
+    const plain = await add();
+    const withPreview = { ...plain, preview: {} } as Prospect;
+    const lastDay = new Date('2027-02-08T04:59:00Z');
+    expect(followUp(plain, lastDay).body).toContain('on your list for 2027, this episode is an easy place to start.\n\nWant me to put a preview together?');
+    expect(followUp(withPreview, lastDay).body).toContain('Want me to send the preview?');
+    expect(followUp(plain, new Date('2027-02-08T05:00:00Z')).body).not.toContain('2027');
+    expect(followUp({ ...plain, followUpsAt: ['2027-01-08T15:00:00Z'] }, lastDay).body).not.toContain('2027');
+    expect(firstContact(plain, 'Observation.').body).not.toContain('2027');
+  });
+
+  it('never queues a follow-up to a company mailed before the queue', async () => {
+    await queue.recordSentHistory([{ email: 'karl@bakercfoadvisory.com', companyName: 'Baker CFO Advisory', website: 'https://bakercfoadvisory.com', sentAt: '2026-12-18T15:00:00Z' }], true);
+    now = days(30);
+    const list = await queue.next(10);
+    expect([...list.followUps, ...list.firstEmails]).toEqual([]);
   });
 
   it('names the guest, keeps follow-ups in the same thread and only claims a preview that exists', async () => {
