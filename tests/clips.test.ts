@@ -120,3 +120,17 @@ describe('clips from the recording', () => {
     expect(captions[0]?.text).toBe('Most teams already have more expertise than they publish.');
   });
 });
+
+describe('clip credits', () => {
+  it("credits a named guest's quote to the guest, never to the expert", () => {
+    const campaign = bundle();
+    campaign.sections = [{ eyebrow: 'A', title: 'Keep running the business', body: ['Body'], pullQuote: 'An argument tells them what to do differently on Monday.', sourceTimestamp: '00:33' }];
+    campaign.sourceReferences = [{ claim: 'Run the business', quote: 'An argument tells them what to do differently on Monday.', speaker: 'Garrett Gillen', timestamp: '00:33' }];
+    const [guest] = planMotionClips(campaign, { transcript, expertName: 'Julie Keyes' });
+    expect(guest).toMatchObject({ kind: 'quote', speaker: 'Garrett Gillen' });
+    const [own] = planMotionClips(campaign, { transcript, expertName: 'Garrett Gillen, CEPA' });
+    expect(own).not.toHaveProperty('speaker');
+    campaign.sourceReferences = [{ ...campaign.sourceReferences[0]!, speaker: 'A (part 4)' }];
+    expect(planMotionClips(campaign, { transcript, expertName: 'Julie Keyes' })[0]).not.toHaveProperty('speaker');
+  });
+});

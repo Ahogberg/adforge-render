@@ -117,6 +117,27 @@ export class ProductionPipeline {
     }
   }
 
+  /**
+   * Renders the files again from the approved draft, without writing or any AI call: for template and
+   * layout fixes on a finished campaign. The draft, its quality report and the review status stay as they are.
+   */
+  rerender(projectId: string): void {
+    if (this.enqueued.has(projectId)) return;
+    this.enqueued.add(projectId);
+    this.queue.add(async () => {
+      try {
+        const project = await this.requireProject(projectId);
+        if (!project.bundle || !project.quality) throw new Error('Only a finished campaign can be rendered again');
+        const status = project.status;
+        await this.store.update(projectId, {}, { type: 'status', message: 'Rendering the files again from the approved draft' });
+        const artifacts = await renderArtifacts(project, { onStage: (message) => this.store.update(projectId, {}, { type: 'status', message }) });
+        await this.store.update(projectId, { artifacts, status }, { type: 'note', message: `Files rendered again (${describeArtifacts(artifacts)})` });
+      } catch (error) {
+        await this.store.update(projectId, {}, { type: 'error', message: `Rendering again failed: ${messageOf(error)}` });
+      } finally { this.enqueued.delete(projectId); }
+    });
+  }
+
   private async requireProject(id: string): Promise<Project> {
     const project = await this.store.get(id);
     if (!project) throw new Error('Project not found');

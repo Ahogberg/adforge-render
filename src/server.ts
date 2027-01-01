@@ -472,6 +472,17 @@ export async function createApp() {
     await store.update(project.id, { prospectId: id }, { type: 'note', message: `Used as the Campaign Preview sample for ${prospect.input.companyName}` });
     response.json(await prospectStore.update(id, { sampleProjectId: project.id }, { type: 'note', message: `Real sample attached to the Campaign Preview (project ${project.id.slice(0, 8)})` }));
   }));
+  // Operator-only: corrects the Campaign Preview's own copy by hand (hero, source note, directions). No AI call.
+  app.post('/api/prospects/:id/preview', asyncHandler(async (request, response) => {
+    const item = await prospectStore.get(param(request, 'id'));
+    if (!item?.preview) return response.status(404).json({ error: 'Campaign Preview not found' });
+    const parsed = previewEditSchema.safeParse(request.body);
+    if (!parsed.success) return response.status(400).json({ error: 'Only campaignAngle, guideTitle, guideSubtitle, whyNow, sourceMoment and articleAngles (3) can be edited, as plain text' });
+    const edits = parsed.data;
+    if (!Object.keys(edits).length) return response.status(400).json({ error: 'Nothing to change' });
+    const preview = { ...item.preview, ...edits };
+    response.json(await prospectStore.update(item.id, { preview }, { type: 'note', message: `Preview copy edited by operator (${Object.keys(edits).join(', ')})` }));
+  }));
   // Operator-only. The first message never goes through a mail provider.
   app.post('/api/prospects/:id/intro', asyncHandler(async (request, response) => {
     const item = await prospectStore.get(param(request, 'id'));
@@ -616,6 +627,14 @@ export async function createApp() {
     if (!request.file && transcript.length < 200) return response.status(400).json({ error: 'Upload the recording as sourceFile, or send a transcript of at least 200 characters' });
     const patch: Partial<Project> = request.file ? { sourceFile: request.file.path, transcript: '' } : { transcript };
     response.json(await store.update(id, patch, { type: 'note', message: request.file ? 'Recording added by operator' : 'Transcript added by operator' }));
+  }));
+  // Operator-only: re-renders a finished campaign's files from its approved draft (no AI call, no new text).
+  app.post('/api/projects/:id/rerender', asyncHandler(async (request, response) => {
+    const project = await store.get(param(request, 'id'));
+    if (!project) return response.status(404).json({ error: 'Project not found' });
+    if (!project.bundle || !project.quality) return response.status(409).json({ error: 'Only a finished campaign can be rendered again' });
+    pipeline.rerender(project.id);
+    response.status(202).json({ status: 'rendering' });
   }));
   app.post('/api/projects/:id/mark-paid', asyncHandler(async (request, response) => {
     const id = param(request, 'id');
@@ -814,6 +833,18 @@ function normalizeProspectRow(row: Record<string, unknown>): Record<string, unkn
     notes: get('notes'),
   };
 }
+
+
+/** Hand edits to a preview's own copy: short, plain text, the same shape the generator writes. */
+const previewText = (max: number) => z.string().trim().min(3).max(max);
+const previewEditSchema = z.object({
+  campaignAngle: previewText(300),
+  guideTitle: previewText(160),
+  guideSubtitle: previewText(300),
+  whyNow: previewText(600),
+  sourceMoment: previewText(600),
+  articleAngles: z.array(previewText(300)).length(3),
+}).partial().strict();
 
 function param(request: Request, name: string): string {
   const value = request.params[name];
