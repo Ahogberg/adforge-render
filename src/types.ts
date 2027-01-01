@@ -388,6 +388,11 @@ export interface Prospect {
   replyNote?: string;
   conversionValue?: number;
   firstContactAt?: string;
+  followUpAt?: string;
+  /** An email handed to the outreach assistant and not yet confirmed as sent. */
+  outreachClaim?: { kind: 'first' | 'follow-up'; claimedAt: string };
+  /** Emailed by hand before the shared queue existed, so no automatic follow-up. */
+  contactedBeforeQueue?: boolean;
   previewViews?: number;
   previewFirstViewedAt?: string;
   /** Computed at read time from the preview analytics log; not stored on the prospect record. */

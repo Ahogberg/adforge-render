@@ -1,0 +1,178 @@
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { config } from '../src/config.js';
+import { OutreachQueue } from '../src/outreach-queue.js';
+import { ProspectStore } from '../src/prospect-store.js';
+import { createApp } from '../src/server.js';
+import { prospectInputSchema } from '../src/types.js';
+
+const AGENT_KEY = 'test-agent-key-that-is-long-enough-000';
+vi.mock('../src/config.js', async (importOriginal) => {
+  const { config } = await importOriginal<typeof import('../src/config.js')>();
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  return { config: { ...config, dataDir: await mkdtemp(join(tmpdir(), 'afterword-queue-')), operatorKey: 'operator-key',
+    postalAddress: 'Test Street 1, London', openaiKey: '', resendKey: '', outreachViaResend: false,
+    outreachAgentKey: 'test-agent-key-that-is-long-enough-000', outreachDailyCap: 2 } };
+});
+
+const MONDAY = new Date('2027-01-04T15:00:00Z');
+const days = (count: number) => new Date(MONDAY.getTime() + count * 86_400_000);
+const observation = 'Your point about owners pricing from cost in the first ten minutes stayed with me.';
+let now = MONDAY;
+let store: ProspectStore;
+let queue: OutreachQueue;
+let counter = 0;
+
+async function add(patch: Record<string, string> = {}) {
+  counter += 1;
+  const site = `firm${counter}.example`;
+  return store.create(prospectInputSchema.parse({
+    companyName: `Firm ${counter}`, website: `https://${site}`, contactName: 'Ann Lee', contactEmail: `ann@${site}`, country: 'United States',
+    sourceUrl: `https://${site}/episode`, sourceTitle: 'Pricing for owners', sourceSummary: 'A practical discussion of pricing for owners.', ...patch,
+  }), 'live');
+}
+const first = (id: string) => queue.claim(id, 'first', { observation, checkedInbox: true });
+
+describe('outreach queue', () => {
+  beforeEach(async () => {
+    now = MONDAY;
+    store = new ProspectStore();
+    await store.initialize();
+    await store.transaction((data) => { data.prospects = []; data.suppressions = []; data.sentHistoryRecordedAt = undefined; });
+    queue = new OutreachQueue(store, () => now);
+  });
+  const ready = () => queue.recordSentHistory([], true);
+
+  it('refuses to send until earlier mail is recorded, and never contacts those companies again', async () => {
+    const known = await add();
+    await expect(first(known.id)).rejects.toThrow(/already sent/);
+    await queue.recordSentHistory([
+      { email: `info@firm${counter}.example`, sentAt: '2026-12-18' },
+      { email: 'owner@elsewhere.example', sentAt: '2026-12-18' },
+    ], true);
+    await expect(first(known.id)).rejects.toThrow(/already contacted/);
+    const colleague = await add({ website: 'https://www.elsewhere.example', contactEmail: 'two@elsewhere.example' });
+    await expect(first(colleague.id)).rejects.toThrow(/already contacted/);
+    now = days(7);
+    expect((await queue.next(10)).followUps).toEqual([]);
+  });
+
+  it('returns a compliant link-free email once and holds the daily cap under parallel claims', async () => {
+    await ready();
+    const all = [await add(), await add(), await add()];
+    const results = await Promise.allSettled([...all, all[0]!].map((item) => first(item.id)));
+    const claimed = results.flatMap((item) => item.status === 'fulfilled' ? [item.value] : []);
+    expect(claimed).toHaveLength(2);
+    expect(claimed[0]!.email.body).toContain('Test Street 1');
+    expect(claimed[0]!.email.body).toContain('opt out');
+    expect(claimed[0]!.email.body).not.toMatch(/https?:/);
+    expect((await queue.status()).remainingToday).toBe(0);
+    await queue.release(claimed[0]!.prospectId, 'Gmail was unavailable');
+    await first(all[2]!.id);
+  });
+
+  it('keeps an unconfirmed claim locked instead of sending twice', async () => {
+    await ready();
+    const item = await add();
+    await first(item.id);
+    now = days(1);
+    await expect(first(item.id)).rejects.toThrow();
+    expect((await queue.status()).unconfirmedClaims).toHaveLength(1);
+    await queue.confirmSent(item.id, 'abc');
+    await expect(queue.confirmSent(item.id)).rejects.toThrow(/no claimed/);
+  });
+
+  it('allows one follow-up after four days and none after a reply', async () => {
+    await ready();
+    const [silent, replied] = [await add(), await add()];
+    for (const item of [silent, replied]) { await first(item.id); await queue.confirmSent(item.id); }
+    const followUp = (id: string) => queue.claim(id, 'follow-up', { checkedInbox: true });
+    now = days(3);
+    await expect(followUp(silent.id)).rejects.toThrow(/No follow-up due/);
+    await queue.recordReply(replied.input.contactEmail, 'question', 'Asked about price');
+    now = days(4);
+    await expect(followUp(replied.id)).rejects.toThrow(/No follow-up due/);
+    expect((await followUp(silent.id)).email.body).toContain('last email');
+    await queue.confirmSent(silent.id);
+    now = days(10);
+    await expect(followUp(silent.id)).rejects.toThrow(/No follow-up due/);
+  });
+
+  it('blocks a company for good after an opt-out', async () => {
+    await ready();
+    const item = await add();
+    await first(item.id);
+    await queue.confirmSent(item.id);
+    await queue.recordReply(item.input.contactEmail, 'opt_out', 'No thanks');
+    expect(await store.isSuppressed(item.input.contactEmail)).toBe(true);
+    const other = await add({ website: item.input.website, contactEmail: item.input.contactEmail.replace('ann', 'bob') });
+    await expect(first(other.id)).rejects.toThrow(/already contacted/);
+  });
+
+  it('refuses weekends, unread inboxes, other countries, links and unknown countries', async () => {
+    await ready();
+    const item = await add();
+    await expect(queue.claim(item.id, 'first', { observation, checkedInbox: false })).rejects.toThrow(/inbox/);
+    await expect(queue.claim(item.id, 'first', { observation: 'Have a look at https://example.com', checkedInbox: true })).rejects.toThrow(/without links/);
+    await expect(first((await add({ country: 'Canada' })).id)).rejects.toThrow(/outside the US/);
+    const unknown = await add({ country: '' });
+    await expect(first(unknown.id)).rejects.toThrow(/Country is unknown/);
+    await queue.claim(unknown.id, 'first', { observation, checkedInbox: true, confirmUnitedStates: true });
+    now = days(5);
+    await expect(first(item.id)).rejects.toThrow(/weekends/);
+  });
+});
+
+describe('outreach MCP endpoint', () => {
+  let http: Server;
+  let url: string;
+  let app: Awaited<ReturnType<typeof createApp>>;
+  beforeAll(async () => {
+    app = await createApp();
+    http = app.listen(0);
+    url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp/outreach`;
+  });
+  afterAll(() => { http.close(); });
+
+  it('separates the assistant key from the operator key in both directions', async () => {
+    await request(app).post('/mcp/outreach').send({}).expect(401);
+    await request(app).post('/mcp/outreach').set('authorization', 'Bearer operator-key').send({}).expect(401);
+    await request(app).get('/api/prospects').set('x-adforge-key', AGENT_KEY).expect(401);
+    const key = config.outreachAgentKey;
+    config.outreachAgentKey = '';
+    await request(app).post('/mcp/outreach').set('authorization', 'Bearer ').send({}).expect(404);
+    config.outreachAgentKey = key;
+  });
+
+  it('works with a standard MCP client', async () => {
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${AGENT_KEY}` } } }));
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(['outreach_status', 'list_next', 'submit_prospects', 'record_sent_history',
+      'claim_email', 'confirm_sent', 'release_claim', 'record_reply']);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: args });
+      return { error: Boolean(result.isError), text: (result.content as Array<{ text: string }>)[0]!.text };
+    };
+    const prospect = {
+      companyName: 'MCP Firm', website: 'https://mcp-firm.example', contactEmail: 'ann@mcp-firm.example', country: 'United States',
+      emailSourceUrl: 'https://mcp-firm.example/contact', sourceUrl: 'https://mcp-firm.example/ep', sourceTitle: 'Cash and profit',
+      sourceSummary: 'A practical discussion of cash flow for owners.',
+    };
+    expect((await call('submit_prospects', { prospects: [{ ...prospect, country: 'Sweden' }] })).error).toBe(true);
+    expect(JSON.parse((await call('submit_prospects', { prospects: [prospect, prospect] })).text)).toEqual({ added: 1, duplicates: 1, doNotContact: 0 });
+    const listed = (await call('list_next', { limit: 50 })).text;
+    expect(listed).toContain('MCP Firm');
+    expect(listed).not.toContain('previewToken');
+    const refused = await call('claim_email', { prospectId: 'nope', kind: 'first', observation, checkedInbox: true });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toContain('Refused');
+    await client.close();
+  });
+});

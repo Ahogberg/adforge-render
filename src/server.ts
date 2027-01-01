@@ -18,6 +18,7 @@ import { startMembershipFollowUps } from './follow-ups.js';
 import { deliverPilotHandoff } from './handoff.js';
 import { notifyOperator, sendApplicationEmails } from './notifications.js';
 import { firstContact, assertSendable, outreachSendsAutomatically, sendProspectEmail } from './outreach.js';
+import { mountOutreachMcp } from './outreach-mcp.js';
 import { ProductionPipeline } from './pipeline.js';
 import { buildPreviewEvent, classifyPreviewRequest, parseAnalyticsQuery, summarizeEngagement } from './preview-analytics.js';
 import { PreviewAnalyticsStore } from './preview-analytics-store.js';
@@ -475,7 +476,7 @@ export async function createApp() {
   app.post('/api/prospects/:id/intro', asyncHandler(async (request, response) => {
     const item = await prospectStore.get(param(request, 'id'));
     if (!item) return response.status(404).json({ error: 'Prospect not found' });
-    if (!item.input.contactEmail || item.sentAt || item.firstContactAt ||
+    if (!item.input.contactEmail || item.sentAt || item.firstContactAt || item.outreachClaim ||
         !['imported', 'preview-ready', 'failed'].includes(item.status) ||
         await prospectStore.isSuppressed(item.input.contactEmail)) {
       return response.status(409).json({ error: 'Missing email, already contacted or opted out' });
@@ -534,6 +535,8 @@ export async function createApp() {
     const value = String(request.body.value || '');
     response.status(201).json(await prospectStore.suppress(value, `Added to do-not-contact list (${value.trim().toLowerCase()})`));
   }));
+
+  mountOutreachMcp(app, prospectStore, alertOperator);
 
   app.use('/api/clients', operatorOnly);
   app.get('/api/clients', asyncHandler(async (_request, response) => response.json(await clientStore.list())));
