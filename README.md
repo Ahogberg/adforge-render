@@ -92,6 +92,12 @@ By default step five does not send anything. It returns the exact approved email
 
 Required CSV fields are `companyName`, `website`, `sourceUrl`, `sourceTitle`, and `sourceSummary`. The summary should contain enough genuine source detail to support useful personalization. `contactName`, `contactEmail`, `role`, `country`, `offerHint`, and `notes` are optional at import time, although a verified email is required before sending.
 
+### Outreach assistant (Grok Bot)
+
+`POST /mcp/outreach` is a stateless MCP server for an assistant that researches prospects and sends from the outreach mailbox. It exists only when `ADFORGE_OUTREACH_AGENT_KEY` (32+ characters) is set, and takes that key as `Authorization: Bearer <key>`. The key cannot reach projects, previews, clients or any other operator route.
+
+The assistant sends only what `claim_email` returns. Each claim checks, in one write: the daily cap (`ADFORGE_OUTREACH_DAILY_CAP`, US Eastern weekdays), that nobody at the company was contacted before, the do-not-contact list, that the company is in the United States, and that the mail is link-free with the postal address and opt-out line. A claim counts toward the cap until it is confirmed or released, so a crash never causes a second send. Two follow-ups are allowed, after 4 and then 7 days without a reply. Any reply stops mail to the company; opt-outs and bounces block the address. Nothing can be claimed until `record_sent_history` has covered the mail already in the Sent folder. Set the cap to 0 to pause. `list_next` looks up each address's MX records and orders first emails Microsoft 365, Google Workspace, other; private Outlook addresses (outlook.com, hotmail.com, live.com, msn.com) are held back. A company behind a separate mail filter counts as other.
+
 ## Production deployment
 
 Build and run the container with a persistent volume mounted over `/app/data`, `/app/uploads`, and `/app/artifacts`:

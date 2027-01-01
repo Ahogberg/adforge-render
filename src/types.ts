@@ -371,6 +371,8 @@ export interface ProspectEvent {
   message: string;
 }
 
+export type MailProvider = 'microsoft-365' | 'google-workspace' | 'other' | 'unknown' | 'outlook-consumer';
+
 export interface Prospect {
   id: string;
   previewToken: string;
@@ -388,6 +390,16 @@ export interface Prospect {
   replyNote?: string;
   conversionValue?: number;
   firstContactAt?: string;
+  /** From the address's MX records. Sets the sending order. */
+  mailProvider?: MailProvider;
+  /** Subject of the first email, so follow-ups stay in its thread. */
+  outreachSubject?: string;
+  /** When each follow-up was sent, oldest first. */
+  followUpsAt?: string[];
+  /** An email handed to the outreach assistant and not yet confirmed as sent. */
+  outreachClaim?: { kind: 'first' | 'follow-up'; claimedAt: string };
+  /** Emailed by hand before the shared queue existed, so no automatic follow-up. */
+  contactedBeforeQueue?: boolean;
   previewViews?: number;
   previewFirstViewedAt?: string;
   /** Computed at read time from the preview analytics log; not stored on the prospect record. */

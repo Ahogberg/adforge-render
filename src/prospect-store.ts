@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import type { Prospect, ProspectEvent, ProspectInput, ProspectStatus } from './types.js';
 
-interface ProspectStoreShape { prospects: Prospect[]; suppressions?: string[] }
+export interface ProspectStoreShape { prospects: Prospect[]; suppressions?: string[]; sentHistoryRecordedAt?: string }
 
 export class ProspectStore {
   private filePath = path.join(config.dataDir, 'prospects.json');
@@ -69,6 +69,15 @@ export class ProspectStore {
       return prospect;
     });
   }
+
+  async snapshot(): Promise<ProspectStoreShape> { return this.read(); }
+
+  /** Checks and changes in one serialized write. Throwing leaves the file untouched. */
+  async transaction<T>(callback: (data: ProspectStoreShape, build: (input: ProspectInput) => Prospect) => T): Promise<T> {
+    return this.mutate((data) => callback(data, (input) => buildProspect(input, 'live')));
+  }
+
+  suppressedIn(data: ProspectStoreShape, email: string): boolean { return isSuppressed(data, email); }
 
   async isSuppressed(email: string): Promise<boolean> {
     return isSuppressed(await this.read(), email);
