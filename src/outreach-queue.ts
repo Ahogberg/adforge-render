@@ -1,7 +1,8 @@
 import { config } from './config.js';
-import { firstContact, OPT_OUT_LINE, type ComposedOutreach } from './outreach.js';
+import { firstContact, OPT_OUT_LINE, type ComposedOutreach, emailSignature } from './outreach.js';
+import { isOutlookConsumer, lookupMailProvider, providerRank } from './mail-provider.js';
 import type { ProspectStore } from './prospect-store.js';
-import type { Prospect } from './types.js';
+import type { MailProvider, Prospect } from './types.js';
 
 /**
  * The rules for outreach sent by an assistant (Grok Bot) from the outreach mailbox.
@@ -67,6 +68,7 @@ export function sentOn(prospects: Prospect[], day: string): number {
 
 function firstEmailCandidate(prospect: Prospect, prospects: Prospect[]): boolean {
   if (prospect.mode !== 'live' || !prospect.input.contactEmail || wasContacted(prospect) || !FIRST_STATUSES.includes(prospect.status)) return false;
+  if (prospect.mailProvider === 'outlook-consumer' || isOutlookConsumer(prospect.input.contactEmail)) return false;
   if (prospect.input.country && !isUnitedStates(prospect.input.country)) return false;
   const keys = keysOf(prospect);
   return !prospects.some((other) => other.id !== prospect.id && sameCompany(keys, keysOf(other)) &&
@@ -93,7 +95,7 @@ export function followUp(prospect: Prospect): ComposedOutreach {
       final
         ? 'One last note about your episode “' + prospect.input.sourceTitle + '”. If you’d like to see a preview of the guide, just reply yes. Otherwise I won’t email you about it again.'
         : 'A quick follow-up on my note about your episode “' + prospect.input.sourceTitle + '”. Would you like to see a preview of the guide? A one-word yes is enough.',
-      'Andreas Högberg\nAfterword\n' + config.postalAddress,
+      emailSignature(),
       OPT_OUT_LINE,
     ].join('\n\n'),
   };
@@ -102,11 +104,23 @@ export function followUp(prospect: Prospect): ComposedOutreach {
 function summary(prospect: Prospect) {
   const { companyName, contactName, contactEmail, role, country, website, sourceUrl, sourceTitle, sourceSummary } = prospect.input;
   return { prospectId: prospect.id, companyName, contactName, contactEmail, role, country, website, sourceUrl, sourceTitle,
-    sourceSummary: sourceSummary.slice(0, 1200), score: prospect.qualification?.score };
+    sourceSummary: sourceSummary.slice(0, 1200), mailProvider: prospect.mailProvider ?? 'unknown', score: prospect.qualification?.score };
 }
 
 export class OutreachQueue {
-  constructor(private readonly store: ProspectStore, private readonly now: () => Date = () => new Date()) {}
+  constructor(private readonly store: ProspectStore, private readonly now: () => Date = () => new Date(),
+    private readonly lookup: (email: string) => Promise<MailProvider> = lookupMailProvider) {}
+
+  /** Looks up addresses that have no known provider yet. A failed lookup is tried again next time. */
+  private async classify(): Promise<void> {
+    const data = await this.store.snapshot();
+    const missing = data.prospects.filter((item) => item.mode === 'live' && (!item.mailProvider || item.mailProvider === 'unknown') && firstEmailCandidate(item, data.prospects)).slice(0, 200);
+    if (!missing.length) return;
+    const found = new Map(await Promise.all(missing.map(async (item) => [item.id, await this.lookup(item.input.contactEmail)] as const)));
+    await this.store.transaction((current) => {
+      for (const item of current.prospects) item.mailProvider = found.get(item.id) ?? item.mailProvider;
+    });
+  }
 
   async status() {
     const data = await this.store.snapshot();
@@ -133,13 +147,14 @@ export class OutreachQueue {
   }
 
   async next(limit: number) {
+    await this.classify();
     const data = await this.store.snapshot();
     const now = this.now();
     return {
       followUps: data.prospects.filter((item) => followUpDue(item, now))
         .sort((a, b) => a.firstContactAt!.localeCompare(b.firstContactAt!)).slice(0, limit).map(summary),
       firstEmails: data.prospects.filter((item) => firstEmailCandidate(item, data.prospects))
-        .sort((a, b) => (b.qualification?.score ?? 0) - (a.qualification?.score ?? 0)).slice(0, limit).map(summary),
+        .sort((a, b) => providerRank(a.mailProvider) - providerRank(b.mailProvider) || (b.qualification?.score ?? 0) - (a.qualification?.score ?? 0)).slice(0, limit).map(summary),
     };
   }
 
@@ -191,7 +206,7 @@ export class OutreachQueue {
 
       let email: ComposedOutreach;
       if (kind === 'first') {
-        if (!firstEmailCandidate(prospect, data.prospects)) throw new OutreachRefused('Not available: missing email, outside the US, or someone at this company was already contacted');
+        if (!firstEmailCandidate(prospect, data.prospects)) throw new OutreachRefused('Not available: missing email, private Outlook address, outside the US, or someone at this company was already contacted');
         if (!prospect.input.country) {
           if (!options.confirmUnitedStates) throw new OutreachRefused('Country is unknown. Verify the company is in the United States, then pass confirmUnitedStates: true');
           prospect.input.country = 'United States';

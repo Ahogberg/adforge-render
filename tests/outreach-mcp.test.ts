@@ -8,7 +8,8 @@ import { config } from '../src/config.js';
 import { OutreachQueue } from '../src/outreach-queue.js';
 import { ProspectStore } from '../src/prospect-store.js';
 import { createApp } from '../src/server.js';
-import { prospectInputSchema } from '../src/types.js';
+import { classifyMx, lookupMailProvider } from '../src/mail-provider.js';
+import { prospectInputSchema, type MailProvider } from '../src/types.js';
 
 const AGENT_KEY = 'test-agent-key-that-is-long-enough-000';
 vi.mock('../src/config.js', async (importOriginal) => {
@@ -28,6 +29,7 @@ let now = MONDAY;
 let store: ProspectStore;
 let queue: OutreachQueue;
 let counter = 0;
+let providers: Record<string, MailProvider> = {};
 
 async function add(patch: Record<string, string> = {}) {
   counter += 1;
@@ -45,7 +47,7 @@ describe('outreach queue', () => {
     store = new ProspectStore();
     await store.initialize();
     await store.transaction((data) => { data.prospects = []; data.suppressions = []; data.sentHistoryRecordedAt = undefined; });
-    queue = new OutreachQueue(store, () => now);
+    queue = new OutreachQueue(store, () => now, async (email) => providers[email] ?? 'other');
   });
   const ready = () => queue.recordSentHistory([], true);
 
@@ -120,6 +122,23 @@ describe('outreach queue', () => {
     await queue.confirmSent(item.id);
     now = days(4);
     expect((await queue.claim(item.id, 'follow-up', { checkedInbox: true })).email.subject).toBe('Re: Your episode with Don King');
+  });
+
+  it('orders first emails by mail service and holds private Outlook back', async () => {
+    await ready();
+    const [other, google, microsoft, outlook] = [await add(), await add(), await add(), await add({ contactEmail: 'ann.lee@hotmail.com' })];
+    providers = { [google.input.contactEmail]: 'google-workspace', [microsoft.input.contactEmail]: 'microsoft-365' };
+    expect((await queue.next(10)).firstEmails.map((item) => item.prospectId)).toEqual([microsoft.id, google.id, other.id]);
+    await expect(first(outlook.id)).rejects.toThrow(/private Outlook/);
+  });
+
+  it('reads the mail service from MX records', async () => {
+    expect(classifyMx(['firm-com.mail.protection.outlook.com'])).toBe('microsoft-365');
+    expect(classifyMx(['firm-com.p-v1.mx.microsoft'])).toBe('microsoft-365');
+    expect(classifyMx(['alt1.aspmx.l.google.com.'])).toBe('google-workspace');
+    expect(classifyMx(['mxa-001.gslb.pphosted.com'])).toBe('other');
+    expect(await lookupMailProvider('a@live.com')).toBe('outlook-consumer');
+    expect(await lookupMailProvider('a@firm.example', async () => { throw new Error('ENOTFOUND'); })).toBe('unknown');
   });
 
   it('blocks a company for good after an opt-out', async () => {

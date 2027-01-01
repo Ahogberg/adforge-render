@@ -45,7 +45,7 @@ function buildServer(store: ProspectStore, queue: OutreachQueue, alert: Alert): 
   server.registerTool('outreach_status', { description: 'Daily cap, emails left today, prospects ready and claims not yet confirmed. Call first in every run.', annotations: read },
     () => answer(() => queue.status()));
 
-  server.registerTool('list_next', { description: 'Follow-ups that are due and prospects ready for a first email, best first.',
+  server.registerTool('list_next', { description: 'Follow-ups that are due and prospects ready for a first email, in sending order: Microsoft 365, Google Workspace, then other mail services. Take them from the top.',
     inputSchema: { limit: z.number().int().min(1).max(50).default(20) }, annotations: read },
   ({ limit }) => answer(() => queue.next(limit)));
 

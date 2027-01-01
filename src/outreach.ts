@@ -16,6 +16,9 @@ export function outreachSendsAutomatically(): boolean {
 
 export const OPT_OUT_LINE = 'This is a commercial email. If it isn’t relevant, just reply “no” and I won’t write again.';
 
+/** The postal address the law requires, as one line under the name. */
+export function emailSignature(): string { return 'Andreas Högberg\nAfterword · ' + config.postalAddress; }
+
 /** The link-free first email. It only says a preview exists when one does. */
 export function firstContact(prospect: Prospect, observation: string, details: { audience?: string; guest?: string } = {}): ComposedOutreach {
   const { contactName, contactEmail, sourceTitle } = prospect.input;
@@ -30,7 +33,7 @@ export function firstContact(prospect: Prospect, observation: string, details: {
       prospect.preview
         ? guide + ' I’ve put together a preview based on the episode.\n\nWant me to send it over?'
         : guide + '\n\nWant me to put together a preview and send it over?',
-      'Andreas Högberg\nAfterword\n' + config.postalAddress,
+      emailSignature(),
       OPT_OUT_LINE,
     ].join('\n\n'),
   };

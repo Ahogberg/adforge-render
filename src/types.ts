@@ -371,6 +371,8 @@ export interface ProspectEvent {
   message: string;
 }
 
+export type MailProvider = 'microsoft-365' | 'google-workspace' | 'other' | 'unknown' | 'outlook-consumer';
+
 export interface Prospect {
   id: string;
   previewToken: string;
@@ -388,6 +390,8 @@ export interface Prospect {
   replyNote?: string;
   conversionValue?: number;
   firstContactAt?: string;
+  /** From the address's MX records. Sets the sending order. */
+  mailProvider?: MailProvider;
   /** Subject of the first email, so follow-ups stay in its thread. */
   outreachSubject?: string;
   /** When each follow-up was sent, oldest first. */
